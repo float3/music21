@@ -1248,14 +1248,14 @@ w:first second third
         from music21 import converter
         s = converter.parse('M:2/4\nL:1/8\nK:C\nabcd e5/4 | abcd e5/4 |', format='abc')
         measures = s.parts.first().getElementsByClass(stream.Measure)
-        self.assertEqual([m.number for m in measures], [0, 1, 2, 3])
+        self.assertEqual([m.number for m in measures], [1, 2, 3, 4])
         self.assertEqual([n.name for n in measures[1].notes], ['E'])
         self.assertEqual(measures[1].highestTime, 0.625)
         self.assertEqual([n.name for n in measures[3].notes], ['E'])
 
         s = converter.parse('M:2/4\nL:1/8\nK:C\nabcd e5/4 | abcd | abcdef |', format='abc')
         measures = s.parts.first().getElementsByClass(stream.Measure)
-        self.assertEqual([m.number for m in measures], [0, 1, 2, 3, 4])
+        self.assertEqual([m.number for m in measures], [1, 2, 3, 4, 5])
         self.assertEqual([n.name for n in measures[4].notes], ['E', 'F'])
         self.assertEqual(measures[4].timeSignature.ratioString, '1/4')
 
