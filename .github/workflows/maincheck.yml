@@ -21,6 +21,11 @@ env:
 jobs:
     run_tests:
         runs-on: ubuntu-latest
+        permissions:
+            contents: read
+            # to read master's coverage artifact and comment on a pull request
+            actions: read
+            pull-requests: write
         strategy:
             matrix:
                 python-version: [3.12, 3.13, 3.14, 3.15]
@@ -48,6 +53,23 @@ jobs:
         - name: Run Main Test script with coverage
           if: ${{ matrix.python-version == env.PY_VERSION_WITH_COVERAGE }}
           run: uv run coverage run -m music21.test.testSingleCoreAll ci
+        # This fork's own coverage comment, in place of Coveralls': the report
+        # is kept as an artifact, so a pull request is compared with master's.
+        - name: Coverage report
+          if: ${{ matrix.python-version == env.PY_VERSION_WITH_COVERAGE }}
+          run: uv run coverage json -o coverage.json
+        - name: Keep the coverage report
+          if: ${{ matrix.python-version == env.PY_VERSION_WITH_COVERAGE }}
+          uses: actions/upload-artifact@v7
+          with:
+              name: coverage
+              path: coverage.json
+        - name: Comment coverage on the pull request
+          if: ${{ matrix.python-version == env.PY_VERSION_WITH_COVERAGE && github.event_name == 'pull_request' }}
+          env:
+              GH_TOKEN: ${{ github.token }}
+              PR_NUMBER: ${{ github.event.pull_request.number }}
+          run: python .github/scripts/coverage_comment.py
         - name: Coveralls
           if: ${{ matrix.python-version == env.PY_VERSION_WITH_COVERAGE }}
           env:
