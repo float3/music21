@@ -1510,6 +1510,10 @@ class TimeSignature(TimeSignatureBase):
 
             if beamNext is None:  # last note or before a non-beamable note (half, whole, etc.)
                 archetypeSpanNextStart = 0.0
+            elif startNext >= archetype.duration.quarterLength:
+                # a note that ends the bar but is not the last, as when
+                # notes overlap: there is no span after it, so it stops
+                archetypeSpanNextStart = 0.0
             else:
                 archetypeSpanNextStart = archetype.offsetToSpan(startNext)[0]
 

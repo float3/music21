@@ -887,6 +887,25 @@ class Test(unittest.TestCase):
         with self.assertRaises(TimeSignatureException):
             ts.numerator = 99999999
         self.assertEqual(ts.ratioString, '3/4')
+
+    def testGetBeamsNoteEndingTheBarBeforeAnother(self):
+        '''
+        Overlapping notes: one that ends the bar is not the last, so
+        there is no span after it to look up.
+        '''
+        from music21.musicxml.m21ToXml import GeneralObjectExporter
+        ts = TimeSignature('3/4')
+        m = stream.Measure()
+        m.insert(2.5, note.Note('C4', type='eighth'))
+        m.insert(2.75, note.Note('D4', type='16th'))
+        beams = ts.getBeams(m)
+        self.assertEqual(len(beams), 2)
+
+        p = stream.Part()
+        p.insert(0, TimeSignature('3/4'))
+        p.insert(0, note.Note('C4', quarterLength=common.opFrac(1 / 3)))
+        p.insert(common.opFrac(1 / 12), note.Note('D4', quarterLength=0.25))
+        GeneralObjectExporter(p).parse()
         self.assertEqual(len(ts.beatSequence), 3)
 
 
