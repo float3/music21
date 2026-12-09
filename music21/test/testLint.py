@@ -211,12 +211,8 @@ def main(fnAccept=None, strict=False):
     # print(' '.join(cmdFile))
     # print(fp)
 
-    try:
-        # noinspection PyArgumentList,PyCallingNonCallable
-        pylintRun(cmdFile, exit=False)
-    except TypeError:
-        # noinspection PyCallingNonCallable
-        pylintRun(cmdFile, do_exit=False)  # renamed in recent versions
+    # noinspection PyArgumentList,PyCallingNonCallable
+    pylintRun(cmdFile, exit=False)
 
 
 def argRun():
