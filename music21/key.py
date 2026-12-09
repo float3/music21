@@ -956,9 +956,10 @@ class Key(KeySignature, scale.DiatonicScale):
 
         self.tonic = tonicPitch
         self.type: str = mode
-        self.mode: str = mode
+        self._mode = mode
 
-        # build the network for the appropriate scale
+        # build the network for the appropriate scale; the setter of
+        # `mode` builds a new one, which this key does not need yet
         if self._abstract is not None:
             self._abstract.buildNetwork(self.type)
 
@@ -972,6 +973,50 @@ class Key(KeySignature, scale.DiatonicScale):
 
     def _reprInternal(self):
         return 'of ' + str(self)
+
+    @property
+    def mode(self) -> str:
+        '''
+        The mode of the key, such as 'major', 'minor' or 'dorian'.
+        Setting it rebuilds the scale, so the pitches follow; the
+        number of sharps is the key signature's and does not change.
+
+        >>> k = key.Key('G')
+        >>> k.mode = 'Minor'
+        >>> k
+        <music21.key.Key of g minor>
+        >>> k.type
+        'minor'
+        >>> [p.name for p in k.pitches]
+        ['G', 'A', 'B-', 'C', 'D', 'E-', 'F', 'G']
+        >>> k.sharps
+        1
+
+        * Changed in v11: setting the mode rebuilds the scale.
+        '''
+        return t.cast(str, self._mode)
+
+    @mode.setter
+    def mode(self, value: str) -> None:
+        value = value.lower()
+        # Build a new network rather than rebuild the one held: a shallow
+        # copy of this key, as roman's key cache hands out, shares it.
+        # Built first, so an unknown mode leaves the key as it was.  A
+        # scale set on `.abstract` that is not diatonic is kept.
+        abstract = self._abstract
+        if isinstance(abstract, scale.AbstractDiatonicScale):
+            abstract = copy.copy(abstract)
+            abstract.buildNetwork(value)
+            self._abstract = abstract
+        self._mode = value
+        self.type = value
+
+    def __setstate__(self, state: dict[str, t.Any]):
+        # a key pickled before `mode` was a property, as in a corpus
+        # cache, holds it as `mode`, which the property would hide
+        if 'mode' in state:
+            state['_mode'] = state.pop('mode')
+        super().__setstate__(state)
 
     def __str__(self):
         # string representation needs to be complete, as is used
@@ -1410,6 +1455,39 @@ class Test(unittest.TestCase):
             ks = KeySignature(sharps=None)
         self.assertEqual(ks.sharps, 0)
         self.assertTrue(ks.isNonTraditional)
+
+    def testSetModeRebuildsScale(self):
+        k = Key('G')
+        k.mode = 'minor'
+        self.assertEqual(str(k), 'g minor')
+        self.assertEqual(k.type, 'minor')
+        self.assertEqual([p.name for p in k.pitches],
+                         ['G', 'A', 'B-', 'C', 'D', 'E-', 'F', 'G'])
+        # the signature is the key signature's own, as when the tonic is set
+        self.assertEqual(k.sharps, 1)
+
+        k.mode = 'Dorian'
+        self.assertEqual(k.mode, 'dorian')
+        self.assertEqual([p.name for p in k.pitches],
+                         ['G', 'A', 'B-', 'C', 'D', 'E', 'F', 'G'])
+
+        # a shallow copy, as roman's key cache hands out, leaves its
+        # original as it was
+        original = Key('D')
+        shallow = copy.copy(original)
+        shallow.mode = 'minor'
+        self.assertEqual([p.name for p in original.pitches],
+                         ['D', 'E', 'F#', 'G', 'A', 'B', 'C#', 'D'])
+
+    def testKeyPickledWithModeAttributeLoads(self):
+        # a key pickled before `mode` was a property, as in a corpus
+        # cache, holds `mode` in its state
+        state = Key('e').__getstate__()
+        state['mode'] = state.pop('_mode')
+        k = Key.__new__(Key)
+        k.__setstate__(state)
+        self.assertEqual(k.mode, 'minor')
+        self.assertEqual(str(k), 'e minor')
 
 
 # ------------------------------------------------------------------------------
