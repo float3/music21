@@ -148,6 +148,9 @@ jobs:
         if: steps.survey.outputs.behind != '0'
         env:
           GH_TOKEN: ${{ secrets.SYNC_TOKEN || github.token }}
+          # Without this `gh` takes the `upstream` remote added above over
+          # `origin`, and asks cuthbertLab/music21 for the pull request.
+          GH_REPO: ${{ github.repository }}
           BEHIND: ${{ steps.survey.outputs.behind }}
           AHEAD: ${{ steps.survey.outputs.ahead }}
           UPSTREAM_HEAD: ${{ steps.survey.outputs.head }}
@@ -189,13 +192,11 @@ jobs:
             exit 0
           fi
 
-          # `GITHUB_TOKEN` may only open a pull request where **Settings ->
-          # Actions -> General -> Workflow permissions -> "Allow GitHub
-          # Actions to create and approve pull requests"** is ticked; where it
-          # is not, GitHub answers `Resource not accessible by integration`,
-          # which says nothing about what to do. Naming the setting is what
-          # makes that answer actionable. The run fails rather than going
-          # quietly green: a sync that opened nothing has not done its job.
+          # SYNC_TOKEN needs Pull requests write. Without that secret,
+          # `GITHUB_TOKEN` is used, which may only open a pull request where
+          # the repository's Actions settings allow it. The run fails rather
+          # than going quietly green: a sync that opened nothing has not done
+          # its job.
           if gh pr create --base "$BASE" --head "$SYNC_BRANCH" \
               --title "$title" --body-file /tmp/body.md
           then
@@ -209,7 +210,7 @@ jobs:
             echo
             echo "\`$SYNC_BRANCH\` is pushed and holds the $BEHIND commits to take. Opening the pull request was refused."
             echo
-            echo "Tick **Settings -> Actions -> General -> Workflow permissions -> \"Allow GitHub Actions to create and approve pull requests\"** and the next run will open it. Until then, [open it by hand]($compare)."
+            echo "Check that the secret \`SYNC_TOKEN\` has not expired and has Pull requests write, or, without that secret, that **Settings -> Actions -> General** allows GitHub Actions to create pull requests. Until then, [open it by hand]($compare)."
           } >> "$GITHUB_STEP_SUMMARY"
-          echo "::error title=Cannot open the pull request::$SYNC_BRANCH is pushed and holds $BEHIND commits. Tick Settings -> Actions -> General -> Allow GitHub Actions to create and approve pull requests, or open it by hand: $compare"
+          echo "::error title=Cannot open the pull request::$SYNC_BRANCH is pushed and holds $BEHIND commits. Check that SYNC_TOKEN has not expired and has Pull requests write, or open it by hand: $compare"
           exit 1
