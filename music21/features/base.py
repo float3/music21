@@ -1049,7 +1049,7 @@ class DataSet:
         Get processed data as a list of lists, merging any sub-lists
         in multidimensional features.
 
-        * Changed in v11: always returns one row per data instance.
+        * Changed in v11: always a list of rows, even with no class label or id.
         '''
         post: list = []
         for i, row in enumerate(self.features):
@@ -1482,6 +1482,15 @@ class Test(unittest.TestCase):
             post,
             'Unique_Note_Quarter_Lengths,Most_Common_Note_Quarter_Length,'
             'Range_of_Note_Quarter_Lengths,Composer//3,1.0,1.5,Bach//8,0.5,3.75,Corelli')
+
+        # without id or class label: still a list of rows, one per instance
+        rows = ds.getFeaturesAsList(includeClassLabel=False, includeId=False)
+        self.assertEqual(rows, [[3, 1.0, 1.5], [8, 0.5, 3.75]])
+        post = of.getString(lineBreak='//', includeClassLabel=False, includeId=False)
+        self.assertEqual(
+            post,
+            'Unique_Note_Quarter_Lengths,Most_Common_Note_Quarter_Length,'
+            'Range_of_Note_Quarter_Lengths//3,1.0,1.5//8,0.5,3.75')
 
         fp1 = ds.write(format='tab')
         fp2 = ds.write(format='csv')
