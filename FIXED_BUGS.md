@@ -90,6 +90,16 @@ fix in an earlier form than its branch, the branch is the one to send.
 - [#2182](https://github.com/cuthbertLab/music21/pull/2182) Limit the uncompressed size of compressed input files
 - [#2183](https://github.com/cuthbertLab/music21/pull/2183) Stop makeMeasures at 100,000 measures on malformed input
 - [#2198](https://github.com/cuthbertLab/music21/pull/2198) Remove alteredDegrees from IntervalNetwork and AbstractScale (closes [#2185](https://github.com/cuthbertLab/music21/issues/2185))
+- [#2139](https://github.com/cuthbertLab/music21/pull/2139) NWC `Dur2`/`Pos2` notes and rest chords read at the wrong offset
+- [#2184](https://github.com/cuthbertLab/music21/pull/2184) `TimeSignature` accent weights built in quadratic time
+- [#2200](https://github.com/cuthbertLab/music21/pull/2200) quadratic `setIndex` loops in the first `TimeSignature` build
+- [#2202](https://github.com/cuthbertLab/music21/pull/2202) unbounded meter caches
+- [#2213](https://github.com/cuthbertLab/music21/pull/2213) a hidden rest made for a Finale `<forward>` of no duration
+- [#2214](https://github.com/cuthbertLab/music21/pull/2214) chord ends in `reduceChordsOld` added as floats
+- [#2216](https://github.com/cuthbertLab/music21/pull/2216) Nix files not ignored in .gitignore
+- [#2217](https://github.com/cuthbertLab/music21/pull/2217) `GeneralNote.__init__` not listing quarterLength and type as keywords
+- [#2218](https://github.com/cuthbertLab/music21/pull/2218) `prepareBeamedNotes` reading an element before the first
+- [#2243](https://github.com/cuthbertLab/music21/pull/2243) `getFeaturesAsList` returning only the first row, fixed upstream by another contributor
 
 ## Fixed here, not yet upstream
 
@@ -97,34 +107,26 @@ fix in an earlier form than its branch, the branch is the one to send.
 
 - [`pr/slice-at-offsets-voices-2`](https://github.com/float3/music21/tree/pr/slice-at-offsets-voices-2): Keep the pieces of a note cut in a voice in that voice
 - [`pr/chord-sort-fingerings`](https://github.com/float3/music21/tree/pr/chord-sort-fingerings): Document that sortAscending leaves a chord's fingerings in place
-- [`pr/meter-accent-weights-linear`](https://github.com/float3/music21/tree/pr/meter-accent-weights-linear): Build TimeSignature accent weights in linear time, and reject huge numerators (open: [#2184](https://github.com/cuthbertLab/music21/pull/2184); includes help/meter-1972-slow-paths)
 - [`pr/meter-docs-inaccuracies`](https://github.com/float3/music21/tree/pr/meter-docs-inaccuracies): Correct three meter docstrings that disagree with the code (replaces the closed [#2203](https://github.com/cuthbertLab/music21/pull/2203))
-- [`pr/general-note-duration-keywords`](https://github.com/float3/music21/tree/pr/general-note-duration-keywords): List quarterLength and type as keywords of GeneralNote.__init__ (open: [#2217](https://github.com/cuthbertLab/music21/pull/2217))
 
 ### MusicXML
 
-- [`pr/xml-forward-zero`](https://github.com/float3/music21/tree/pr/xml-forward-zero): Make no hidden rest for a Finale `<forward>` of no duration (export failed since #2161) (open: [#2213](https://github.com/cuthbertLab/music21/pull/2213))
 - [`pr/multi-measure-rest-unfinished`](https://github.com/float3/music21/tree/pr/multi-measure-rest-unfinished): Put a multi-measure rest cut short into the part
 
 ### Analysis and features
 
-- [`pr/chord-reducer-bass-gap-overlap-2`](https://github.com/float3/music21/tree/pr/chord-reducer-bass-gap-overlap-2): Keep fillBassGaps from overlapping a part's next timespan (open: [#2215](https://github.com/cuthbertLab/music21/pull/2215))
+- [`pr/chord-reducer-bass-gap-overlap-2`](https://github.com/float3/music21/tree/pr/chord-reducer-bass-gap-overlap-2): Keep fillBassGaps from overlapping a part's next timespan (closed for now, at most two open at a time: [#2215](https://github.com/cuthbertLab/music21/pull/2215))
 - [`pr/chord-reducer-first-part-measures-2`](https://github.com/float3/music21/tree/pr/chord-reducer-first-part-measures-2): Chordify ChordReducer.run's reduction on the first part's measures (ready)
 - [`pr/chord-reducer-old-empty-measure-2`](https://github.com/float3/music21/tree/pr/chord-reducer-old-empty-measure-2): Reduce every measure in reduceChordsOld.multiPartReduction (ready)
-- [`pr/reduce-chords-old-opfrac`](https://github.com/float3/music21/tree/pr/reduce-chords-old-opfrac): Use opFrac for the chord end in reduceChordsOld (open: [#2214](https://github.com/cuthbertLab/music21/pull/2214))
 - [`pr/chord-reducer-timespan-measures-2`](https://github.com/float3/music21/tree/pr/chord-reducer-timespan-measures-2): Choose ChordReducer.run's chords from slices of the score's timespans (design; issue first; bestClef now recurses into the measures)
 - [`pr/verticality-part-id-chord-notes`](https://github.com/float3/music21/tree/pr/verticality-part-id-chord-notes): Give chord notes part id groups in Verticality.makeElement
 - [`pr/output-tab-orange-include-id-2`](https://github.com/float3/music21/tree/pr/output-tab-orange-include-id-2): Honor includeId and includeClassLabel in Orange and ARFF rows
-- [`pr/features-as-list-rows-2`](https://github.com/float3/music21/tree/pr/features-as-list-rows-2): Return one row per instance from getFeaturesAsList
 - [`pr/part-reduction-same-ids`](https://github.com/float3/music21/tree/pr/part-reduction-same-ids): Keep each part's spans apart in PartReduction when ids repeat
 - [`pr/part-reduction-average-weight`](https://github.com/float3/music21/tree/pr/part-reduction-average-weight): Average dynamics in PartReduction weights
 - [`pr/part-reduction-whole-word-groups`](https://github.com/float3/music21/tree/pr/part-reduction-whole-word-groups): Match PartReduction part groups on whole words of the part id
 - [`pr/dolan-part-groups-2`](https://github.com/float3/music21/tree/pr/dolan-part-groups-2): Set Dolan's default part groups when a stream is given
 - [`pr/windowed-adjacent-average-speed`](https://github.com/float3/music21/tree/pr/windowed-adjacent-average-speed): Reuse measure copies in adjacentAverage windowed analysis
 - [`pr/roman-figure-secondary`](https://github.com/float3/music21/tree/pr/roman-figure-secondary): Reset a RomanNumeral's secondary key and implied scale when its figure changes
-
-### Audio
-
 
 ### Scales and figured bass
 
@@ -138,20 +140,15 @@ fix in an earlier form than its branch, the branch is the one to send.
 
 ### Formats
 
-- [`pr/nwctxt-chord-groups-2`](https://github.com/float3/music21/tree/pr/nwctxt-chord-groups-2): Read NWC Dur2/Pos2 chord notes and rest chords at the same offset (open, approved, reopened 2026-11-06: [#2139](https://github.com/cuthbertLab/music21/pull/2139))
-- [`pr/nwc-double-slur-groups`](https://github.com/float3/music21/tree/pr/nwc-double-slur-groups): Slur each NWC chord group to the same group of the next chord (on nwctxt-chord-groups-2)
+- [`pr/nwc-double-slur-groups`](https://github.com/float3/music21/tree/pr/nwc-double-slur-groups): Slur each NWC chord group to the same group of the next chord (open: [#2252](https://github.com/cuthbertLab/music21/pull/2252))
 - [`pr/nwc-binary-chords-2`](https://github.com/float3/music21/tree/pr/nwc-binary-chords-2): Read chord and rest-chord notes in binary NWC files
 - [`pr/volpiano-neumes-2`](https://github.com/float3/music21/tree/pr/volpiano-neumes-2): Make a volpiano neume hold every note of its run
 - [`pr/musedata-synthetic-tests`](https://github.com/float3/music21/tree/pr/musedata-synthetic-tests): Add synthetic MuseData test files
 - [`pr/musedata-pickup-measure-number`](https://github.com/float3/music21/tree/pr/musedata-pickup-measure-number): Number a MuseData pickup measure 0 (on musedata-synthetic-tests)
 - [`pr/musedata-slurs`](https://github.com/float3/music21/tree/pr/musedata-slurs): Read MuseData slurs as Slur spanners (on musedata-synthetic-tests)
 - [`pr/musedata-voice-ties`](https://github.com/float3/music21/tree/pr/musedata-voice-ties): Keep MuseData ties within their voice
-- [`pr/abc-tuplet-in-slur`](https://github.com/float3/music21/tree/pr/abc-tuplet-in-slur): End ABC slurs and hairpins at their own closing marks (fixes [#1798](https://github.com/cuthbertLab/music21/issues/1798))
+- [`pr/abc-tuplet-in-slur`](https://github.com/float3/music21/tree/pr/abc-tuplet-in-slur): End ABC slurs and hairpins at their own closing marks (fixes [#1798](https://github.com/cuthbertLab/music21/issues/1798)) (open: [#2253](https://github.com/cuthbertLab/music21/pull/2253))
 - [`pr/humdrum-grace-in-tuplet`](https://github.com/float3/music21/tree/pr/humdrum-grace-in-tuplet): Skip grace notes when grouping Humdrum tuplets
-
-### Repository
-
-- [`pr/gitignore-nix`](https://github.com/float3/music21/tree/pr/gitignore-nix): Ignore Nix files in .gitignore (open: [#2216](https://github.com/cuthbertLab/music21/pull/2216))
 
 ### Braille
 
@@ -159,7 +156,6 @@ fix in an earlier form than its branch, the branch is the one to send.
 - [`pr/braille-fix-articulations-iteration-2`](https://github.com/float3/music21/tree/pr/braille-fix-articulations-iteration-2): Remove every doubled articulation in BrailleSegment.fixArticulations
 - [`pr/braille-descending-chords-default-2`](https://github.com/float3/music21/tree/pr/braille-descending-chords-default-2): Spell braille chords downward by default and keep the clef's direction
 - [`pr/braille-fix-articulation-tie-edges-2`](https://github.com/float3/music21/tree/pr/braille-fix-articulation-tie-edges-2): Keep a braille tie across a segment break in fixArticulations
-- [`pr/braille-beamed-notes-first-index`](https://github.com/float3/music21/tree/pr/braille-beamed-notes-first-index): Check for a previous element before reading it in prepareBeamedNotes (open: [#2218](https://github.com/cuthbertLab/music21/pull/2218))
 - [`pr/braille-slurred-notes-first-index`](https://github.com/float3/music21/tree/pr/braille-slurred-notes-first-index): Order a slur's note indices in prepareSlurredNotes
 - [`pr/braille-chord-previous-note`](https://github.com/float3/music21/tree/pr/braille-chord-previous-note): Show the octave after a note or chord written as the exception sign
 
@@ -169,6 +165,6 @@ Not bug fixes: changes offered to the maintainer's `meter-speed-2026` branch
 ([#1972](https://github.com/cuthbertLab/music21/pull/1972), now merged).
 
 - [#2201](https://github.com/cuthbertLab/music21/pull/2201) and [#2204](https://github.com/cuthbertLab/music21/pull/2204): merged with #1972
-- [`help/meter-1972-slow-paths`](https://github.com/float3/music21/tree/help/meter-1972-slow-paths) (open against `master`: [#2200](https://github.com/cuthbertLab/music21/pull/2200))
-- [`help/meter-1972-cache-bounds`](https://github.com/float3/music21/tree/help/meter-1972-cache-bounds) (open against `master`: [#2202](https://github.com/cuthbertLab/music21/pull/2202), changes requested)
+- [#2200](https://github.com/cuthbertLab/music21/pull/2200) (`help/meter-1972-slow-paths`): merged
+- [#2202](https://github.com/cuthbertLab/music21/pull/2202) (`help/meter-1972-cache-bounds`): merged
 - [#2203](https://github.com/cuthbertLab/music21/pull/2203) (`help/meter-1972-docs`): closed, replaced by `pr/meter-docs-inaccuracies`
