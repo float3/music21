@@ -871,7 +871,8 @@ class DataSet:
             post.append(True)
         return post
 
-    def getClassPositionLabels(self, includeId: bool = True) -> list[bool|None]:
+    def getClassPositionLabels(self, includeId: bool = True,
+                               includeClassLabel: bool = True) -> list[bool|None]:
         '''
         Return column labels for the presence of a class definition.
 
@@ -881,6 +882,8 @@ class DataSet:
         >>> ds.getClassPositionLabels()
         [None, False, False, False, False, False, False, False, False,
          False, False, False, False, False, True]
+
+        * Changed in v11: added `includeClassLabel`.
         '''
         post: list[bool|None] = []
         if includeId:
@@ -889,7 +892,7 @@ class DataSet:
             # need as many statements of discrete as there are dimensions
             post += [False] * fe.dimensions
         # class label is assumed always discrete
-        if self._classLabel is not None:
+        if self._classLabel is not None and includeClassLabel:
             post.append(True)
         return post
 
@@ -1508,6 +1511,29 @@ class Test(unittest.TestCase):
         self.assertIn(jSymbolic.PitchClassDistributionFeature, allExtractors)
         self.assertEqual(extractorsById('cs12', library='all'),
                          [native.ChordBassMotionFeature])
+
+    def testClassPositionLabelsWithoutClassLabel(self):
+        from music21 import features
+
+        ds = features.DataSet(classLabel='Meter')
+        ds.addFeatureExtractors(features.extractorsById(['r31']))
+        self.assertEqual(ds.getClassPositionLabels(), [None, False, False, True])
+        self.assertEqual(ds.getClassPositionLabels(includeClassLabel=False),
+                         [None, False, False])
+        self.assertEqual(ds.getClassPositionLabels(includeId=False, includeClassLabel=False),
+                         [False, False])
+
+    def testFeaturesAsListWithoutClassLabelOrId(self):
+        from music21 import features
+
+        ds = features.DataSet(classLabel='Meter')
+        ds.addFeatureExtractors(features.extractorsById(['r31']))
+        s1 = converter.parse('tinynotation: 4/4 c4 d e f')
+        s2 = converter.parse('tinynotation: 3/4 c4 d e')
+        ds.addMultipleData([s1, s2], classValues=['four', 'three'], ids=['a', 'b'])
+        ds.process()
+        self.assertEqual(ds.getFeaturesAsList(includeClassLabel=False, includeId=False),
+                         [[4, 4], [3, 4]])
 
     def testFeatureFail(self):
         from music21 import features

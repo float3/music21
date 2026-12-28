@@ -1047,12 +1047,14 @@ class BrailleSegment(text.BrailleText):
             if (isinstance(artic, (articulations.Staccato, articulations.Tenuto))
                     and music21NoteStart.tie is not None):
                 if music21NoteStart.tie.type == 'stop':
-                    allNotes[noteIndexStart - 1].tie = None
-                    allNotes[noteIndexStart - 1].shortSlur = True
-                else:
+                    if noteIndexStart > 0:
+                        allNotes[noteIndexStart - 1].tie = None
+                        allNotes[noteIndexStart - 1].shortSlur = True
+                        music21NoteStart.tie = None
+                elif noteIndexStart + 1 < len(allNotes):
                     allNotes[noteIndexStart + 1].tie = None
                     music21NoteStart.shortSlur = True
-                music21NoteStart.tie = None
+                    music21NoteStart.tie = None
             numSequential = 0
             for noteIndexContinue in range(noteIndexStart + 1, len(allNotes)):
                 music21NoteContinue = allNotes[noteIndexContinue]
@@ -1068,9 +1070,10 @@ class BrailleSegment(text.BrailleText):
             for noteIndexContinue in range(noteIndexStart + 1,
                                            noteIndexStart + numSequential):
                 music21NoteContinue = allNotes[noteIndexContinue]
-                for artOther in music21NoteContinue.articulations:
-                    if artOther.name == articName:
-                        music21NoteContinue.articulations.remove(artOther)
+                music21NoteContinue.articulations = [
+                    artOther for artOther in music21NoteContinue.articulations
+                    if artOther.name != articName
+                ]
 
         newSegment = self.consolidate()
         noteGroupings = [newSegment[gpKey]
@@ -1080,7 +1083,7 @@ class BrailleSegment(text.BrailleText):
             allNotes_outer = [n for n in noteGrouping if isinstance(n, note.Note)]
             for noteIndexStart_outer in range(len(allNotes_outer)):
                 music21NoteStart_outer = allNotes_outer[noteIndexStart_outer]
-                for artic_outer in music21NoteStart_outer.articulations:
+                for artic_outer in list(music21NoteStart_outer.articulations):
                     if (not isinstance(artic_outer, articulations.TechnicalIndication)
                             or isinstance(artic_outer, articulations.Bowing)):
                         fixOneArticulation(
@@ -1570,8 +1573,10 @@ def findSegments(music21Part,
         # -------------------
         seg.showClefSigns = showClefSigns
         seg.upperFirstInNoteFingering = upperFirstInNoteFingering
-        seg.descendingChords = descendingChords
+        if descendingChords is not None:
+            seg.descendingChords = descendingChords
         seg.addGroupingAttributes()
+        descendingChords = seg.descendingChords
 
         # Segment Attributes
         # ------------------
@@ -1724,6 +1729,7 @@ def prepareSlurredNotes(music21Part,
             # the elements of the slur are no longer present in the stream,
             # such as if they were manually removed.  It is rare, but why this is here.
             continue
+        beginIndex, endIndex = sorted((beginIndex, endIndex))
 
         delta = abs(endIndex - beginIndex) + 1
 
@@ -2430,6 +2436,81 @@ class Test(unittest.TestCase):
         rawSegList = getRawSegments(tn)
         unused = str(rawSegList[0])
 
+    def testSplitMeasureBeamsLeftWhenTieFillsIt(self):
+        '''
+        Both halves of a split measure are beamed, including a left half that a
+        tied note extends to the end of the measure.
+
+        AI-assisted (Claude).
+        '''
+        from music21 import tie
+
+        def sixteenths(m, names):
+            for name in names:
+                m.append(note.Note(name + '4', type='16th'))
+
+        def beamFlags(m):
+            return [(n.beamStart, n.beamContinue) for n in m.notes]
+
+        m = stream.Measure()
+        m.append(meter.TimeSignature('2/4'))
+        sixteenths(m, 'CDEF')
+        tiedNote = note.Note('G4')
+        tiedNote.tie = tie.Tie('start')
+        m.append(tiedNote)
+
+        left, right = splitMeasure(m)
+        self.assertEqual([n.name for n in left.notes], ['C', 'D', 'E', 'F', 'G'])
+        self.assertEqual(left.highestTime, 2.0)
+        self.assertEqual(beamFlags(left), [(True, False), (False, True), (False, True),
+                                           (False, True), (False, False)])
+        self.assertEqual(len(right), 0)
+
+        untied = stream.Measure()
+        untied.append(meter.TimeSignature('2/4'))
+        sixteenths(untied, 'CDEFGABC')
+        left, right = splitMeasure(untied)
+        self.assertEqual(beamFlags(left), [(True, False), (False, True), (False, True),
+                                           (False, True)])
+        self.assertEqual(beamFlags(right), [(True, False), (False, True), (False, True),
+                                            (False, True)])
+
+    def testSlurSpannedElementsOutOfOrder(self):
+        '''
+        A slur whose spanned elements were added last note first marks
+        the same notes as one added in score order.
+        '''
+        def slurredPart(numNotes, first, last):
+            part = stream.Part()
+            m = stream.Measure()
+            notes = [note.Note(pitchName, quarterLength=0.5)
+                     for pitchName in 'CDEFGA'[:numNotes]]
+            m.append(notes)
+            part.append(m)
+            slur = spanner.Slur()
+            slur.addSpannedElements(notes[first])
+            slur.addSpannedElements(notes[last])
+            part.insert(0, slur)
+            return part, notes
+
+        part, notes = slurredPart(6, 4, 0)
+        prepareSlurredNotes(part, slurLongPhraseWithBrackets=False)
+        self.assertTrue(notes[1].beginLongDoubleSlur)
+        self.assertTrue(notes[3].endLongDoubleSlur)
+        self.assertFalse(hasattr(notes[5], 'beginLongDoubleSlur'))
+        self.assertFalse(hasattr(notes[5], 'endLongDoubleSlur'))
+
+        part, notes = slurredPart(6, 4, 0)
+        prepareSlurredNotes(part)
+        self.assertTrue(notes[0].beginLongBracketSlur)
+        self.assertTrue(notes[4].endLongBracketSlur)
+
+        part, notes = slurredPart(3, 2, 0)
+        prepareSlurredNotes(part)
+        self.assertTrue(notes[0].shortSlur)
+        self.assertTrue(notes[1].shortSlur)
+        self.assertFalse(hasattr(notes[2], 'shortSlur'))
+
     def testGrandSegmentHeadingFromLeftHand(self):
         '''
         A key and time signature in only the left hand of a keyboard part
@@ -2508,45 +2589,6 @@ class Test(unittest.TestCase):
         brailleLines = keyboardPartsToBraille(score).splitlines()
         self.assertEqual(brailleLines[0].strip('⠀'), '⠩⠩⠼⠙⠲')
 
-    def testSplitMeasureBeamsLeftWhenTieFillsIt(self):
-        '''
-        Both halves of a split measure are beamed, including a left half that a
-        tied note extends to the end of the measure.
-
-        AI-assisted (Claude).
-        '''
-        from music21 import tie
-
-        def sixteenths(m, names):
-            for name in names:
-                m.append(note.Note(name + '4', type='16th'))
-
-        def beamFlags(m):
-            return [(n.beamStart, n.beamContinue) for n in m.notes]
-
-        m = stream.Measure()
-        m.append(meter.TimeSignature('2/4'))
-        sixteenths(m, 'CDEF')
-        tiedNote = note.Note('G4')
-        tiedNote.tie = tie.Tie('start')
-        m.append(tiedNote)
-
-        left, right = splitMeasure(m)
-        self.assertEqual([n.name for n in left.notes], ['C', 'D', 'E', 'F', 'G'])
-        self.assertEqual(left.highestTime, 2.0)
-        self.assertEqual(beamFlags(left), [(True, False), (False, True), (False, True),
-                                           (False, True), (False, False)])
-        self.assertEqual(len(right), 0)
-
-        untied = stream.Measure()
-        untied.append(meter.TimeSignature('2/4'))
-        sixteenths(untied, 'CDEFGABC')
-        left, right = splitMeasure(untied)
-        self.assertEqual(beamFlags(left), [(True, False), (False, True), (False, True),
-                                           (False, True)])
-        self.assertEqual(beamFlags(right), [(True, False), (False, True), (False, True),
-                                            (False, True)])
-
     def testOctaveClefsSetChordDirection(self):
         for clefClass, descending in (
             (clef.Treble8vbClef, True),
@@ -2590,6 +2632,101 @@ class Test(unittest.TestCase):
         prepareBeamedNotes(m)
         self.assertTrue(notes[0].beamStart)
         self.assertTrue(notes[0].beamContinue)
+
+    def testFixArticulationsDoubling(self):
+        '''
+        Four or more staccatos in a row: the first note gets two, the notes
+        in between get none, and the last note keeps one.
+
+        AI-assisted (Claude).
+        '''
+        from music21 import articulations
+
+        for staccatosOnSecondNote in (1, 2):
+            m = stream.Measure(number=1)
+            for i in range(4):
+                n = note.Note('C4', type='eighth')
+                staccatoCount = staccatosOnSecondNote if i == 1 else 1
+                for unused_j in range(staccatoCount):
+                    n.articulations.append(articulations.Staccato())
+                m.append(n)
+            findSegments(stream.Part([m]))
+            self.assertEqual([len(n.articulations) for n in m.notes], [2, 0, 0, 1])
+
+        m = stream.Measure(number=1)
+        for i in range(3):
+            n = note.Note('C4', type='eighth')
+            n.articulations.append(articulations.Staccato())
+            m.append(n)
+        findSegments(stream.Part([m]))
+        self.assertEqual([len(n.articulations) for n in m.notes], [1, 1, 1])
+
+    def testFindSegmentsDescendingChordsFromClef(self):
+        '''
+        Chords are spelled downward unless a bass or tenor clef is found, and
+        the choice made from a clef carries over to the following segments.
+
+        AI-assisted (Claude).
+        '''
+        from music21.braille.objects import BrailleSegmentDivision
+
+        for startClef, expected in ((clef.TrebleClef(), True),
+                                    (clef.BassClef(), False),
+                                    (None, True)):
+            part = stream.Part()
+            for i in range(1, 4):
+                m = stream.Measure(number=i)
+                if i == 1 and startClef is not None:
+                    m.append(startClef)
+                if i == 3:
+                    m.append(BrailleSegmentDivision())
+                m.append(chord.Chord(['C3', 'E3', 'G3'], quarterLength=4.0))
+                part.append(m)
+            for seg in findSegments(part):
+                for groupingKey, grouping in seg.items():
+                    if groupingKey.affinity == Affinity.NOTEGROUP:
+                        self.assertIs(grouping.descendingChords, expected)
+
+    def testFixArticulationsTieAcrossSegments(self):
+        '''
+        A staccato note tied to a note in the same segment is slurred to it
+        instead; a staccato note tied across a segment break keeps its tie.
+
+        AI-assisted (Claude).
+        '''
+        from music21 import articulations
+        from music21 import tie
+        from music21.braille.objects import BrailleSegmentDivision
+
+        def tiedNote(pitchName, tieType, staccato=False, quarterLength=1.0):
+            n = note.Note(pitchName, quarterLength=quarterLength)
+            n.tie = tie.Tie(tieType)
+            if staccato:
+                n.articulations.append(articulations.Staccato())
+            return n
+
+        def tieTypes(part):
+            return [n.tie.type if n.tie is not None else None
+                    for n in part.flatten().notes]
+
+        for staccatoOnStop in (True, False):
+            m1 = stream.Measure(number=1)
+            m1.append([note.Note('D4'), note.Note('E4'), note.Note('F4'),
+                       tiedNote('C4', 'start', staccato=not staccatoOnStop)])
+            m2 = stream.Measure(number=2)
+            m2.append(BrailleSegmentDivision())
+            m2.append([tiedNote('C4', 'stop', staccato=staccatoOnStop),
+                       note.Note('D4'), note.Note('E4'),
+                       tiedNote('G4', 'start', staccato=True)])
+            m3 = stream.Measure(number=3)
+            m3.append(tiedNote('G4', 'stop', quarterLength=4.0))
+            part = stream.Part([m1, m2, m3])
+            self.assertEqual(len(findSegments(part)), 2)
+            self.assertEqual(tieTypes(part),
+                             [None, None, None, 'start', 'stop', None, None, None, None])
+            notes = list(part.flatten().notes)
+            self.assertTrue(notes[7].shortSlur)
+            self.assertFalse(getattr(notes[3], 'shortSlur', False))
 
 
 if __name__ == '__main__':

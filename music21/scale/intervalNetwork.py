@@ -41,7 +41,7 @@ it can do so with an entry in the Scale's `.editorial` object.
 from __future__ import annotations
 
 from collections import OrderedDict
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 import copy
 import dataclasses
 import enum
@@ -100,7 +100,7 @@ class NetworkWalkStep:
     '''
     One pitch of an ascending walk and its node id.
     '''
-    realizedPitch: pitch.Pitch
+    pitch: pitch.Pitch
     nodeId: Terminus|int
 
 
@@ -829,11 +829,14 @@ class IntervalNetwork:
     def weightedSelection(
         self,
         edges: list[Edge],
-        nodes: list[Node]
+        nodes: list[Node],
+        *,
+        randomGenerator: Callable[[], float]|None = None,
     ) -> tuple[Edge, Node]:
         '''
         Perform weighted random selection on a parallel list of
-        edges and corresponding nodes.
+        edges and corresponding nodes, using `randomGenerator` (a function
+        returning a number from 0 to 1) if given.
 
         >>> n1 = scale.intervalNetwork.Node(id=1, degree=1, weight=1000000)
         >>> n2 = scale.intervalNetwork.Node(id=2, degree=1, weight=1)
@@ -848,12 +851,18 @@ class IntervalNetwork:
         1
         >>> n.id
         1
+
+        >>> e, n = net.weightedSelection([e1, e2], [n1, n2], randomGenerator=lambda: 0.9999999)
+        >>> n.id
+        2
+
+        * Changed in v11: added `randomGenerator`.
         '''
         # use index values as values
         iValues = list(range(len(edges)))
         weights = [n.weight for n in nodes]
         # environLocal.printDebug(['weights', weights])
-        i = common.weightedSelection(iValues, weights)
+        i = common.weightedSelection(iValues, weights, randomGenerator=randomGenerator)
         # return corresponding edge and node
         return edges[i], nodes[i]
 
@@ -1208,7 +1217,8 @@ class IntervalNetwork:
         *,
         direction: Direction = Direction.ASCENDING,
         stepSize: int = 1,
-        getNeighbor: bool|Direction = True
+        getNeighbor: bool|Direction = True,
+        randomGenerator: Callable[[], float]|None = None,
     ) -> pitch.Pitch|None:
         # noinspection PyShadowingNames
         '''
@@ -1232,6 +1242,12 @@ class IntervalNetwork:
         ...               direction=scale.Direction.ASCENDING,
         ...               stepSize=2)
         <music21.pitch.Pitch A5>
+
+        Where the network has a weighted choice, either of the node for the
+        pitch origin or of the edge to follow, `randomGenerator` (a function
+        returning a number from 0 to 1) makes the choice if given.
+
+        * Changed in v11: added `randomGenerator`.
         '''
         if pitchOrigin is None:
             raise TypeError('No pitch origin for calling next on this pitch!')
@@ -1239,61 +1255,28 @@ class IntervalNetwork:
         if isinstance(pitchOrigin, str):
             pitchOriginObj = pitch.Pitch(pitchOrigin)
         else:
-            pitchOriginObj = copy.deepcopy(pitchOrigin)
+            pitchOriginObj = pitchOrigin
 
-        pCollect = None
-
-        # get the node id that we are starting with
-        nodeId = self.getRelativeNodeId(pitchReference,
-                                        nodeId=nodeName,
-                                        pitchTarget=pitchOriginObj,
-                                        direction=direction)
-
-        # environLocal.printDebug(['nextPitch()', 'got node Id', nodeId,
-        #  'direction', direction, 'self.nodes[nodeId].degree', self.nodes[nodeId].degree,
-        #  'pitchOriginObj', pitchOriginObj])
-        usedNeighbor = False
-        # if no match, get the neighbor
-        if (nodeId is None
-                and getNeighbor in (True, Direction.ASCENDING, Direction.DESCENDING, Direction.BI)):
-            usedNeighbor = True
-            neighborIds = self.getNeighborNodeIds(pitchReference=pitchReference,
-                                                  nodeName=nodeName,
-                                                  pitchTarget=pitchOriginObj,
-                                                  direction=direction)
-            lowId, highId = t.cast(
-                'tuple[Terminus|int, Terminus|int]', neighborIds)
-
-            # environLocal.printDebug(['nextPitch()', 'looking for neighbor',
-            #                         'getNeighbor', getNeighbor, 'source nodeId', nodeId,
-            #                         'lowId/highId', lowId, highId])
-
-            # replace the node with the nearest neighbor
-            if getNeighbor == Direction.DESCENDING:
-                nodeId = lowId
-            else:
-                nodeId = highId
-
-        # at this point a valid node id is required to continue
-        foundNodeId = t.cast('Terminus|int', nodeId)
-
-        startBelowOrigin = ((usedNeighbor and getNeighbor == Direction.DESCENDING)
-                            or (not usedNeighbor and direction == Direction.ASCENDING))
-        p = self._nodePitchNear(pitchReference,
-                                nodeName,
-                                foundNodeId,
-                                pitchOriginObj,
-                                direction=direction,
-                                atOrBelow=startBelowOrigin)
-
-        # pitchObj = p
-        n = self.nodes[foundNodeId]
-
+        nodeId, p = self._nodeAndPitchAt(pitchReference,
+                                         nodeName,
+                                         pitchOriginObj,
+                                         direction=direction,
+                                         getNeighbor=getNeighbor,
+                                         randomGenerator=randomGenerator)
+        n = self.nodes[nodeId]
+        pCollect: pitch.Pitch|None = None
+        referenceNodes = self.nodeNameToNodes(nodeName)
+        terminusName = None
+        if referenceNodes:
+            if isinstance(pitchReference, str):
+                pitchReference = pitch.Pitch(pitchReference)
+            terminusName = self._terminusName(referenceNodes[0], pitchReference)
         for i in range(stepSize):
             postEdge, postNode = self.getNext(n, direction)
             if len(postEdge) > 1:
                 # do a weighted selection based on node weights,
-                e, n = self.weightedSelection(postEdge, postNode)
+                e, n = self.weightedSelection(postEdge, postNode,
+                                              randomGenerator=randomGenerator)
                 intervalObj = e.interval
             else:
                 intervalObj = postEdge[0].interval  # get first
@@ -1308,54 +1291,118 @@ class IntervalNetwork:
                 p = self.transposePitchAndApplySimplification(intervalObj, p)
             else:
                 p = self.transposePitchAndApplySimplification(intervalObj.reverse(), p)
+            p = self._spellTerminus(p, n, terminusName)
             pCollect = p
 
         return pCollect
 
-    def _nodePitchNear(
+    def _nodeAndPitchAt(
         self,
         pitchReference: pitch.Pitch|str,
         nodeName: Node|int|Terminus|None,
-        nodeId: Terminus|int,
         pitchOrigin: pitch.Pitch,
         *,
         direction: Direction,
-        atOrBelow: bool,
-    ) -> pitch.Pitch:
+        getNeighbor: bool|Direction,
+        randomGenerator: Callable[[], float]|None = None,
+    ) -> tuple[Terminus|int, pitch.Pitch]:
         '''
-        Return the pitch of `nodeId` nearest `pitchOrigin`: the highest
-        at or below it if `atOrBelow`, otherwise the lowest at or above it.
+        Return the node that `nextPitch` steps from and its pitch.
+
+        The node is the one sounding `pitchOrigin` (if several do, a weighted
+        random choice, using `randomGenerator` if given), or else its neighbor
+        above, or below if `getNeighbor` is Direction.DESCENDING.  Its pitch is
+        the one nearest `pitchOrigin`: at or below it when stepping up from a
+        match or down from a lower neighbor, otherwise at or above it.
 
         One node can stand for several pitch classes (a cycle of major thirds is
         one edge, so D, F# and A# after the first D are all its high terminus),
-        so read the pitch off a realization around the origin.
-
-        `pitchOrigin` is changed in place.
+        so the node and its pitch are both read off one realization around the
+        origin.
 
         AI-assisted (Claude).
         '''
-        pitchOrigin.octaveIsImplicit = False
+        originPs = pitchOrigin.ps
         span = self._searchSpan()
-        realizedPitches, realizedNodes = self.realize(
-            pitchReference,
-            nodeName,
-            minPitch=pitchOrigin.transpose(-span, inPlace=False),
-            maxPitch=pitchOrigin.transpose(span, inPlace=False),
-            direction=direction,
-        )
-        nodePitches = [realizedPitch
-                       for realizedPitch, realizedNode in zip(realizedPitches, realizedNodes)
+        minPitch = pitch.Pitch()
+        minPitch.ps = originPs - span
+        maxPitch = pitch.Pitch()
+        maxPitch.ps = originPs + span
+        realizedPitches, realizedNodes = self.realize(pitchReference,
+                                                      nodeName,
+                                                      minPitch=minPitch,
+                                                      maxPitch=maxPitch,
+                                                      direction=direction)
+        realizedPs = [p.ps for p in realizedPitches]
+        nodeId, atOrBelow = self._startNode(realizedPs,
+                                            realizedNodes,
+                                            originPs,
+                                            direction=direction,
+                                            getNeighbor=getNeighbor,
+                                            randomGenerator=randomGenerator)
+
+        nodeIndices = [i for i, realizedNode in enumerate(realizedNodes)
                        if realizedNode == nodeId]
+        found: int|None
         if atOrBelow:
-            found = max((p for p in nodePitches if p.ps <= pitchOrigin.ps),
-                        key=lambda p: p.ps, default=None)
+            found = max((i for i in nodeIndices if realizedPs[i] <= originPs),
+                        key=realizedPs.__getitem__, default=None)
         else:
-            found = min((p for p in nodePitches if p.ps >= pitchOrigin.ps),
-                        key=lambda p: p.ps, default=None)
-        if found is None:
+            found = min((i for i in nodeIndices if realizedPs[i] >= originPs),
+                        key=realizedPs.__getitem__, default=None)
+        if nodeId is None or found is None:
             raise IntervalNetworkException(
                 'Could not find a pitch for the requested node degree')
-        return found
+        return nodeId, realizedPitches[found]
+
+    def _startNode(
+        self,
+        realizedPs: list[float],
+        realizedNodes: list[Terminus|int],
+        originPs: float,
+        *,
+        direction: Direction,
+        getNeighbor: bool|Direction,
+        randomGenerator: Callable[[], float]|None = None,
+    ) -> tuple[Terminus|int|None, bool]:
+        '''
+        Return the node id `nextPitch` starts from, given a realization's pitch
+        space values and node ids, and whether its pitch is to be found at or
+        below `originPs` rather than at or above it.
+
+        The nodes sounding `originPs` are those
+        :meth:`~music21.scale.intervalNetwork.IntervalNetwork.getRelativeNodeIds`
+        gives; if there are several, one is chosen by weight, as in
+        :meth:`~music21.scale.intervalNetwork.IntervalNetwork.getRelativeNodeId`.
+
+        AI-assisted (Claude).
+        '''
+        matchedIds: list[Terminus|int] = []
+        lowId: Terminus|int|None = None
+        highId: Terminus|int|None = None
+        for ps, realizedNode in zip(realizedPs, realizedNodes):
+            if ps == originPs:
+                if realizedNode not in matchedIds:
+                    matchedIds.append(realizedNode)
+            elif highId is None:
+                if ps < originPs:
+                    lowId = realizedNode
+                else:
+                    highId = realizedNode
+
+        if len(matchedIds) == 1:
+            return matchedIds[0], (direction == Direction.ASCENDING)
+        if matchedIds:
+            matchedIds.sort(key=lambda nId: self.nodes[nId].degree)
+            chosenId = common.weightedSelection(t.cast('list[int]', matchedIds),
+                                                [self.nodes[x].weight for x in matchedIds],
+                                                randomGenerator=randomGenerator)
+            return chosenId, (direction == Direction.ASCENDING)
+        if getNeighbor not in (True, Direction.ASCENDING, Direction.DESCENDING, Direction.BI):
+            return None, False
+        if getNeighbor == Direction.DESCENDING:
+            return lowId, True
+        return highId, False
 
     def _searchSpan(self) -> int:
         '''
@@ -1483,13 +1530,14 @@ class IntervalNetwork:
                 post = []
                 postNodeId = []
                 for step in walked:
-                    if (_gte(step.realizedPitch.ps, minPitch.ps)
-                            and _lte(step.realizedPitch.ps, maxPitch.ps)):
-                        post.append(step.realizedPitch)
+                    if (_gte(step.pitch.ps, minPitch.ps)
+                            and _lte(step.pitch.ps, maxPitch.ps)):
+                        post.append(step.pitch)
                         postNodeId.append(step.nodeId)
                 self._ascendingCache[ck] = post, postNodeId
                 return post, postNodeId
 
+        terminusName = self._terminusName(nodeObj, pitchReference)
         # first, go upward from this pitch to the high terminus
         n = nodeObj
         p = pitchReference  # we start with the pitch that is the reference
@@ -1552,6 +1600,7 @@ class IntervalNetwork:
                 n = postNode[0]  # n is passed on
 
             p = self.transposePitchAndApplySimplification(intervalObj, p)
+            p = self._spellTerminus(p, n, terminusName)
 
         if attempts >= maxAttempts:
             raise IntervalNetworkException(
@@ -1583,11 +1632,12 @@ class IntervalNetwork:
         AI-assisted (Claude).
         '''
         key: NetworkWalkKey = (nodeObj.id, start.nameWithOctave)
+        terminusName = self._terminusName(nodeObj, start)
         walk = self._ascendingWalks.get(key)
         if walk is None:
             walk = NetworkWalkPath([NetworkWalkStep(start, nodeObj.id)], nodeObj)
             self._ascendingWalks[key] = walk
-        while not walk.ended and not _gte(walk.steps[-1].realizedPitch.ps, maxPitch.ps):
+        while not walk.ended and not _gte(walk.steps[-1].pitch.ps, maxPitch.ps):
             if len(walk.steps) >= 100:
                 break
             n = walk.lastWalkedNode
@@ -1602,13 +1652,14 @@ class IntervalNetwork:
                 return None
             walk.lastWalkedNode = postNode[0]
             p = self.transposePitchAndApplySimplification(postEdge[0].interval,
-                                                          walk.steps[-1].realizedPitch)
+                                                          walk.steps[-1].pitch)
+            p = self._spellTerminus(p, walk.lastWalkedNode, terminusName)
             walk.steps.append(NetworkWalkStep(p, walk.lastWalkedNode.id))
 
         walked = []
         for step in walk.steps:
             walked.append(step)
-            if _gte(step.realizedPitch.ps, maxPitch.ps):
+            if _gte(step.pitch.ps, maxPitch.ps):
                 break
         if len(walked) >= 100:
             raise IntervalNetworkException(
@@ -1728,6 +1779,7 @@ class IntervalNetwork:
         if self.octaveDuplicating and maxPitchObj is not None:
             pitchRef.transposeAboveTarget(maxPitchObj, minimize=True, inPlace=True)
 
+        terminusName = self._terminusName(nodeObj, pitchRef)
         n = nodeObj
         p = pitchRef
         pre = []
@@ -1789,6 +1841,7 @@ class IntervalNetwork:
                 n = postNode[0]  # n is passed on
 
             p = self.transposePitchAndApplySimplification(intervalObj.reverse(), p)
+            p = self._spellTerminus(p, n, terminusName)
 
         if reverse:
             pre.reverse()
@@ -2284,7 +2337,7 @@ class IntervalNetwork:
                 post.append(p)
         return post
 
-    def getRelativeNodeId(
+    def getRelativeNodeIds(
         self,
         pitchReference: pitch.Pitch|str,
         nodeId: Node|int|Terminus|None,
@@ -2292,39 +2345,39 @@ class IntervalNetwork:
         *,
         comparisonAttribute: str = 'ps',
         direction: Direction = Direction.ASCENDING,
-    ) -> Terminus|int|None:
+    ) -> list[Terminus|int]:
         '''
-        Given a reference pitch assigned to node id, determine the
-        relative node id of pitchTarget, even if displaced over multiple octaves
+        Given a reference pitch assigned to node id, return the ids of every
+        node whose pitch matches pitchTarget, even if displaced over multiple
+        octaves, sorted by degree.
 
-        The `nodeId` parameter may be
-        a :class:`~music21.scale.intervalNetwork.Node` object, a node degree,
-        a terminus string, or a None (indicating Terminus.LOW).
+        The arguments are those of
+        :meth:`~music21.scale.intervalNetwork.IntervalNetwork.getRelativeNodeId`.
 
-        Returns None if no match.
-
-        If `getNeighbor` is True, or direction, the nearest node will be returned.
-
-        If more than one node defines the same pitch, Node weights are used
-        to select a single node.
+        Returns an empty list if no node matches.
 
         >>> edgeList = ['M2', 'M2', 'm2', 'M2', 'M2', 'M2', 'm2']
         >>> net = scale.intervalNetwork.IntervalNetwork(edgeList)
-        >>> net.getRelativeNodeId('a', 1, 'a4')
-        Terminus.LOW
-        >>> net.getRelativeNodeId('a', 1, 'b4')
-        0
-        >>> net.getRelativeNodeId('a', 1, 'c#4')
-        1
-        >>> net.getRelativeNodeId('a', 1, 'c4', comparisonAttribute='step')
-        1
-        >>> net.getRelativeNodeId('a', 1, 'c', comparisonAttribute='step')
-        1
-        >>> net.getRelativeNodeId('a', 1, 'b-4') is None
-        True
-        '''
-        # TODO: this always takes the first: need to add weighted selection
+        >>> net.getRelativeNodeIds('a', 1, 'c#4')
+        [1]
+        >>> net.getRelativeNodeIds('a', 1, 'b-4')
+        []
 
+        In Rag Marwa, A ascending is both the fifth degree (going on to B)
+        and the seventh (going on to C), and D-flat descending is both the
+        second degree and the seventh:
+
+        >>> net = scale.AbstractRagMarwa()._net
+        >>> Direction = scale.Direction
+        >>> [net.nodes[nId].degree
+        ...     for nId in net.getRelativeNodeIds('c4', 1, 'a4', direction=Direction.ASCENDING)]
+        [5, 7]
+        >>> [net.nodes[nId].degree
+        ...     for nId in net.getRelativeNodeIds('c4', 1, 'd-3', direction=Direction.DESCENDING)]
+        [2, 7]
+
+        * New in v11.
+        '''
         nodeObj: Node
         if nodeId is None:  # assume first
             nodeObj = self.terminusLowNodes[0]
@@ -2371,15 +2424,66 @@ class IntervalNetwork:
         if octaveWasImplicit:
             pitchTargetObj.octaveIsImplicit = True
 
+        return sorted(post, key=lambda nId: self.nodes[nId].degree)
+
+    def getRelativeNodeId(
+        self,
+        pitchReference: pitch.Pitch|str,
+        nodeId: Node|int|Terminus|None,
+        pitchTarget: pitch.Pitch|note.Note|str,
+        *,
+        comparisonAttribute: str = 'ps',
+        direction: Direction = Direction.ASCENDING,
+        randomGenerator: Callable[[], float]|None = None,
+    ) -> Terminus|int|None:
+        '''
+        Given a reference pitch assigned to node id, determine the
+        relative node id of pitchTarget, even if displaced over multiple octaves
+
+        The `nodeId` parameter may be
+        a :class:`~music21.scale.intervalNetwork.Node` object, a node degree,
+        a terminus string, or a None (indicating Terminus.LOW).
+
+        Returns None if no match.
+
+        If `getNeighbor` is True, or direction, the nearest node will be returned.
+
+        If more than one node defines the same pitch, Node weights are used
+        to select a single node at random, using `randomGenerator` (a function
+        returning a number from 0 to 1) if given.
+        :meth:`~music21.scale.intervalNetwork.IntervalNetwork.getRelativeNodeIds`
+        returns all of them.
+
+        >>> edgeList = ['M2', 'M2', 'm2', 'M2', 'M2', 'M2', 'm2']
+        >>> net = scale.intervalNetwork.IntervalNetwork(edgeList)
+        >>> net.getRelativeNodeId('a', 1, 'a4')
+        Terminus.LOW
+        >>> net.getRelativeNodeId('a', 1, 'b4')
+        0
+        >>> net.getRelativeNodeId('a', 1, 'c#4')
+        1
+        >>> net.getRelativeNodeId('a', 1, 'c4', comparisonAttribute='step')
+        1
+        >>> net.getRelativeNodeId('a', 1, 'c', comparisonAttribute='step')
+        1
+        >>> net.getRelativeNodeId('a', 1, 'b-4') is None
+        True
+
+        * Changed in v11: added `randomGenerator`.
+        '''
+        post = self.getRelativeNodeIds(pitchReference,
+                                       nodeId,
+                                       pitchTarget,
+                                       comparisonAttribute=comparisonAttribute,
+                                       direction=direction)
         if not post:
             return None
         elif len(post) == 1:
             return post[0]
-        else:  # do a weighted selection
-            # environLocal.printDebug(['getRelativeNodeId()', 'got multiple matches', post])
-            # use node keys stored in post, get node, and collect weights
+        else:
             return common.weightedSelection(t.cast('list[int]', post),
-                                            [self.nodes[x].weight for x in post])
+                                            [self.nodes[x].weight for x in post],
+                                            randomGenerator=randomGenerator)
 
     def getNeighborNodeIds(
         self,
@@ -2446,6 +2550,8 @@ class IntervalNetwork:
         pitchTarget: pitch.Pitch|str,
         comparisonAttribute: str = 'ps',
         direction: Direction = Direction.ASCENDING,
+        *,
+        randomGenerator: Callable[[], float]|None = None,
     ) -> int|None:
         '''
         Given a reference pitch assigned to node id,
@@ -2455,6 +2561,10 @@ class IntervalNetwork:
         Comparison Attribute determines what will be used to determine
         equality.  Use `ps` (default) for post-tonal uses.  `name` for
         tonal, and `step` for diatonic.
+
+        If more than one node matches, `randomGenerator` is passed to
+        :meth:`~music21.scale.intervalNetwork.IntervalNetwork.getRelativeNodeId`
+        to choose one.
 
         >>> edgeList = ['M2', 'M2', 'm2', 'M2', 'M2', 'M2', 'm2']
         >>> net = scale.intervalNetwork.IntervalNetwork(edgeList)
@@ -2528,13 +2638,16 @@ class IntervalNetwork:
         2
         >>> net.getRelativeNodeDegree('f6', 1, 'b3')
         1
+
+        * Changed in v11: added `randomGenerator`.
         '''
         nId = self.getRelativeNodeId(
             pitchReference=pitchReference,
             nodeId=nodeId,
             pitchTarget=pitchTarget,
             comparisonAttribute=comparisonAttribute,
-            direction=direction)
+            direction=direction,
+            randomGenerator=randomGenerator)
 
         if nId is None:
             return None
@@ -2986,6 +3099,48 @@ class IntervalNetwork:
                         + ' allowable values are "maxAccidental" (default), "simplifyEnharmonic", '
                         + '"mostCommon", or None (or "none")')
         return pPost
+
+
+    def _terminusName(self, nodeObj: Node, pitchReference: pitch.Pitch) -> str|None:
+        '''
+        Return the name every terminus of an octave-duplicating network
+        takes when `pitchReference` stands on `nodeObj`, or None if that is
+        not known.
+        '''
+        if self.octaveDuplicating and nodeObj.id in (Terminus.LOW, Terminus.HIGH):
+            return pitchReference.name
+        return None
+
+    def _spellTerminus(self,
+                       p: pitch.Pitch,
+                       nodeObj: Node,
+                       terminusName: str|None) -> pitch.Pitch:
+        '''
+        Return `p` spelled as `terminusName` when `nodeObj` is a terminus and
+        the two are enharmonic, otherwise `p` itself.
+
+        Simplifying accidentals along a walk can change letters (C## becomes D),
+        so the pitch a walk reaches at a terminus can be spelled differently
+        from the tonic.
+
+        >>> net = scale.intervalNetwork.IntervalNetwork(['M3', 'M3', 'd4'],
+        ...                                             octaveDuplicating=True)
+        >>> net._spellTerminus(pitch.Pitch('G-5'), net.terminusHighNodes[0], 'F#')
+        <music21.pitch.Pitch F#5>
+
+        AI-assisted (Claude).
+        '''
+        if (terminusName is None
+                or p.name == terminusName
+                or nodeObj.id not in (Terminus.LOW, Terminus.HIGH)):
+            return p
+        respelled = pitch.Pitch(terminusName)
+        respelled.octave = p.octave
+        octaveDifference = (p.ps - respelled.ps) / 12
+        if octaveDifference != round(octaveDifference):
+            return p
+        respelled.octave += round(octaveDifference)
+        return respelled
 
 
 class BoundIntervalNetwork(IntervalNetwork):

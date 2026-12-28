@@ -406,8 +406,24 @@ class MuseDataRecord(prebase.ProtoM21Object):
             # on trim trailing white space, not leading
             return data.rstrip()
 
-    # TODO: need to get slurs from this indication:
-    # (), {}, []
+    def getSlurSymbols(self) -> str:
+        '''
+        Return the slur marks of this record in the order they are written.
+        ( ) [ ] { } and z x start and stop slurs 1 to 4.
+
+        >>> mdr = musedata.MuseDataRecord('F4     1        q     u        ]{')
+        >>> mdr.getSlurSymbols()
+        ']{'
+        >>> mdr = musedata.MuseDataRecord('C4    12        e     u  [      .p')
+        >>> mdr.getSlurSymbols()
+        ''
+        '''
+        if self.stage == 1:
+            return ''
+        data = self._getAdditionalNotations()
+        if data is None:
+            return ''
+        return ''.join(char for char in data if char in '()[]{}zx')
 
     def _getAdditionalNotations(self) -> str|None:
         '''
@@ -688,12 +704,13 @@ class MuseDataMeasure(prebase.ProtoM21Object):
         from music21 import stream
 
         data = self.src[0].strip()  # get first line
+        mNumber = '1'
         # not all measure first-lines begin w/ measures, such as pickups
         if data[0] != 'm':  # a normal data record
             data = 'measure'
+            mNumber = '0'
 
         # see if there is a measure number
-        mNumber = '1'
         if len(data) >= 9 and data[8:].strip() != '':
             mNumber, junk = common.getNumFromStr(data)
 
@@ -1774,6 +1791,55 @@ class Test(unittest.TestCase):
         self.assertEqual(crlfPart.src, lfWork.getParts()[0].src)
         self.assertEqual(crlfPart.getWorkTitle(), 'Clarinet Quintet')
         self.assertEqual(crlfPart.getMovementTitle(), 'Trio II')
+
+    def testSyntheticFiles(self):
+        '''
+        test02 is a two-part synthetic encoding: 01.md has LF line endings
+        and 02.md has CRLF line endings.
+
+        AI-assisted (Claude).
+        '''
+        fpDir = common.getSourceFilePath() / 'musedata' / 'testPrimitive' / 'test02'
+        self.assertNotIn(b'\r', (fpDir / '01.md').read_bytes())
+        self.assertIn(b'\r\n', (fpDir / '02.md').read_bytes())
+
+        mdw = MuseDataWork()
+        mdw.addFile([str(fpDir / '01.md'), str(fpDir / '02.md')])
+        mdpObjs = mdw.getParts()
+        self.assertEqual(len(mdpObjs), 2)
+        upper = mdpObjs[0]
+        lower = mdpObjs[1]
+        for mdp in mdpObjs:
+            self.assertEqual(mdp.stage, 2)
+            self.assertFalse(any(line.endswith('\r') for line in mdp.src))
+            self.assertEqual(mdp.getWorkNumber(), '1')
+            self.assertEqual(mdp.getMovementNumber(), '2')
+            self.assertEqual(mdp.getSource(), 'Synthetic test data')
+            self.assertEqual(mdp.getWorkTitle(), 'Test Air')
+            self.assertEqual(mdp.getMovementTitle(), 'Second Movement')
+            self.assertEqual(mdp.getGroupMemberships(), ['sound', 'score'])
+            self.assertEqual(mdp.getGroupMembershipsTotal('score'), 2)
+            self.assertEqual(mdp.getKeyParameters(), -1)
+            self.assertEqual(mdp.getTimeSignatureParameters(), '3/4')
+            self.assertEqual(mdp.getDivisionsPerQuarterNote(), 4)
+            self.assertEqual(len(mdp.getMeasures()), 7)
+
+        self.assertEqual(upper.getPartName(), 'Upper')
+        self.assertEqual(lower.getPartName(), 'Lower')
+        self.assertEqual(upper.getGroupMembershipNumber('score'), 1)
+        self.assertEqual(lower.getGroupMembershipNumber('score'), 2)
+        self.assertEqual(upper.getDirective(), 'Andante')
+        self.assertIsNone(lower.getDirective())
+        self.assertEqual(upper.getClefObject().name, 'treble')
+        self.assertEqual(lower.getClefObject().name, 'bass')
+        self.assertIsNone(upper.getTranspositionIntervalObject())
+
+        records = upper.getMeasures()[3].getRecords()
+        self.assertEqual(records[1].getPitchObject().nameWithOctave, 'F#5')
+        self.assertTrue(records[2].isTied())
+        self.assertFalse(records[1].isTied())
+        self.assertTrue(lower.getMeasures()[4].hasVoices())
+        self.assertFalse(lower.getMeasures()[3].hasVoices())
 
     def testLoadFromFile(self):
         fp = str(common.getSourceFilePath() / 'musedata' / 'testPrimitive')

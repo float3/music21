@@ -501,6 +501,9 @@ Removed and deprecated
      - ``replacementQuarterLength``
    * - ``HexEnum.hasValue(x)``, e.g. on MIDI enums (no warning yet)
      - ``x in SomeEnum``
+   * - ``scale.AbstractCyclicalScale(mode=...)``,
+       ``scale.AbstractOctaveRepeatingScale(mode=...)``
+     - ``intervalList=...``
    * - ``common.defaultlist``
      - a ``list`` or a ``dict``
    * - ``common.enums.ContainsEnum``

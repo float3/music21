@@ -91,6 +91,7 @@ __all__ = [
 import copy
 import pathlib
 import typing as t
+import warnings
 
 from music21.scale import intervalNetwork
 from music21.scale.intervalNetwork import Direction, Terminus
@@ -106,6 +107,7 @@ from music21 import interval
 from music21 import sieve
 
 if t.TYPE_CHECKING:
+    from collections.abc import Callable
     from io import IOBase
     from music21 import chord
     from music21 import roman
@@ -118,14 +120,14 @@ type _PitchDegreeCacheKey = tuple[
     type,  # scale class
     str,  # scale type
     str,  # tonic name with octave
-    str,  # stringified mode
+    str,  # stringified mode or interval list
     int,  # degree
     Direction,  # direction
     bool  # equating termini
 ]
 
 # a dictionary mapping an abstract scale class, tonic.nameWithOctave,
-# _abstract.mode, and degree to a pitchNameWithOctave.
+# _abstract.mode or _abstract.intervalList, and degree to a pitchNameWithOctave.
 _pitchDegreeCache: dict[_PitchDegreeCacheKey, str] = {}
 
 # a pitch given in any of the forms that can be coerced to a pitch.Pitch
@@ -584,10 +586,14 @@ class AbstractScale(Scale):
                               nodeName: _NodeId,
                               pitchTarget: _PitchOrStr,
                               comparisonAttribute: str = 'pitchClass',
-                              direction: Direction = Direction.ASCENDING) -> int|None:
+                              direction: Direction = Direction.ASCENDING,
+                              *,
+                              randomGenerator: Callable[[], float]|None = None) -> int|None:
         '''
         Expose functionality from
         :class:`~music21.intervalNetwork.IntervalNetwork`.
+
+        * Changed in v11: added `randomGenerator`.
         '''
         net = t.cast('intervalNetwork.IntervalNetwork', self._net)
         post = net.getRelativeNodeDegree(
@@ -596,6 +602,7 @@ class AbstractScale(Scale):
             pitchTarget=pitchTarget,
             comparisonAttribute=comparisonAttribute,
             direction=direction,
+            randomGenerator=randomGenerator
         )
         return post
 
@@ -605,9 +612,13 @@ class AbstractScale(Scale):
                   pitchOrigin: _PitchOrStr,
                   direction: Direction = Direction.ASCENDING,
                   stepSize: int = 1,
-                  getNeighbor: Direction|bool = True) -> pitch.Pitch|None:
+                  getNeighbor: Direction|bool = True,
+                  *,
+                  randomGenerator: Callable[[], float]|None = None) -> pitch.Pitch|None:
         '''
         Expose functionality from :class:`~music21.intervalNetwork.IntervalNetwork`.
+
+        * Changed in v11: added `randomGenerator`.
         '''
         net = t.cast('intervalNetwork.IntervalNetwork', self._net)
         post = net.nextPitch(pitchReference=pitchReference,
@@ -615,7 +626,8 @@ class AbstractScale(Scale):
                              pitchOrigin=pitchOrigin,
                              direction=direction,
                              stepSize=stepSize,
-                             getNeighbor=getNeighbor
+                             getNeighbor=getNeighbor,
+                             randomGenerator=randomGenerator
                              )
         return post
 
@@ -935,31 +947,153 @@ class AbstractMelodicMinorScale(AbstractScale):
         self._net.fillMelodicMinor()
 
 
+def _closeOnTonic(mode: list) -> list:
+    '''
+    Given a list of intervals that spans twelve semitones, return it with the
+    last interval spelled so that the list adds up to a perfect octave.
+    A list that already adds up to a perfect octave is returned unchanged.
+
+    >>> scale._closeOnTonic(['M3', 'M3', 'M3'])
+    ['M3', 'M3', <music21.interval.Interval d4>]
+    >>> scale._closeOnTonic(['M2'] * 6)
+    ['M2', 'M2', 'M2', 'M2', 'M2', <music21.interval.Interval d3>]
+    >>> scale._closeOnTonic(['m3', 'M3', 'P4'])
+    ['m3', 'M3', 'P4']
+    '''
+    tonic = pitch.Pitch('C4')
+    beforeLastStep = tonic
+    for step in mode[:-1]:
+        stepInterval = interval.Interval(step) if isinstance(step, str) else step
+        beforeLastStep = stepInterval.transposePitch(beforeLastStep, maxAccidental=1)
+    octave = tonic.transpose('P8')
+    lastStep = interval.Interval(mode[-1]) if isinstance(mode[-1], str) else mode[-1]
+    if lastStep.transposePitch(beforeLastStep).nameWithOctave == octave.nameWithOctave:
+        return mode
+    return [*mode[:-1], interval.Interval(beforeLastStep, octave)]
+
+
+def _toIntervals(
+    intervals: t.Sequence[str|interval.Interval]|str|interval.Interval|None
+) -> list[interval.Interval]:
+    '''
+    Returns a new list of Interval objects from a list of intervals or
+    interval names.  A single interval or name becomes a list of one, and
+    None becomes an empty list.
+
+    >>> scale._toIntervals(['M3', interval.Interval('m3')])
+    [<music21.interval.Interval M3>, <music21.interval.Interval m3>]
+    >>> scale._toIntervals('P5')
+    [<music21.interval.Interval P5>]
+    >>> scale._toIntervals(None)
+    []
+
+    AI-assisted (Claude).
+    '''
+    if intervals is None:
+        return []
+    if isinstance(intervals, (str, interval.Interval)):
+        intervals = [intervals]
+    intervalObjects: list[interval.Interval] = []
+    for oneInterval in intervals:
+        if isinstance(oneInterval, interval.Interval):
+            intervalObjects.append(oneInterval)
+        else:
+            intervalObjects.append(interval.Interval(oneInterval))
+    return intervalObjects
+
+
+def _intervalListOrMode(
+    abstractScale: AbstractScale,
+    intervalList: t.Sequence[str|interval.Interval]|None,
+    mode: t.Sequence[str|interval.Interval]|None,
+) -> t.Sequence[str|interval.Interval]|None:
+    '''
+    Returns `intervalList`, or `mode` with a deprecation warning when
+    it was given instead.  Raises TypeError when both are given.
+
+    >>> sc = scale.AbstractCyclicalScale(['M3'])
+    >>> scale._intervalListOrMode(sc, ['m3'], None)
+    ['m3']
+
+    AI-assisted (Claude).
+    '''
+    if mode is None:
+        return intervalList
+    className = abstractScale.__class__.__name__
+    if intervalList is not None:
+        raise TypeError(
+            f"{className} received both 'intervalList' and its former name 'mode'; "
+            + "pass only 'intervalList'.")
+    warnings.warn(
+        f"{className}'s 'mode' keyword is deprecated and will be removed in v12; "
+        + "use 'intervalList' instead.",
+        exceptions21.Music21DeprecationWarning,
+        stacklevel=3)
+    return mode
+
+
 class AbstractCyclicalScale(AbstractScale):
     '''
     A scale of any size built with an interval list of any form.
     The resulting scale may be non octave repeating.
+
+    The intervals are kept in `intervalList`:
+
+    >>> sc = scale.AbstractCyclicalScale(['M3', 'm3'])
+    >>> sc.intervalList
+    [<music21.interval.Interval M3>, <music21.interval.Interval m3>]
+
+    * Changed in v11: the intervals are given as `intervalList` and stored
+      there as Interval objects.  The `mode` keyword is deprecated.
     '''
 
-    def __init__(self, mode: t.Any = None, **keywords) -> None:
+    def __init__(self,
+                 intervalList: t.Sequence[str|interval.Interval]|None = None,
+                 *,
+                 mode: t.Sequence[str|interval.Interval]|None = None,
+                 **keywords) -> None:
         super().__init__(**keywords)
         self.type = 'Abstract Cyclical'
         self.octaveDuplicating = False
-        self.buildNetwork(mode=mode)
+        self.intervalList: list[interval.Interval] = []
+        self.buildNetwork(_intervalListOrMode(self, intervalList, mode))
         # cannot assume that abstract cyclical scales are octave duplicating
         # until we have the intervals in use
 
-    def buildNetwork(self, mode: t.Any = None) -> None:
+    def buildNetwork(self, mode: t.Sequence[str|interval.Interval]|None = None) -> None:
         '''
-        Here, mode is the list of intervals.
+        Builds the network from `mode`, a list of intervals, and stores
+        the intervals in `intervalList`.  The argument keeps the name
+        `mode` from :meth:`AbstractScale.buildNetwork`.
+
+        >>> sc = scale.AbstractCyclicalScale(['M3'])
+        >>> sc.buildNetwork(['m3', 'M3'])
+        >>> sc.intervalList
+        [<music21.interval.Interval m3>, <music21.interval.Interval M3>]
+
+        If the intervals are whole semitones and add up to a number of
+        semitones that divides the octave, the list is repeated to fill the
+        octave and the network is octave duplicating.
+
+        >>> sc = scale.AbstractCyclicalScale(['M3'])
+        >>> sc.octaveDuplicating
+        True
+        >>> sc.getDegreeMaxUnique()
+        3
+        >>> sc.intervalList
+        [<music21.interval.Interval M3>]
+        >>> scale.AbstractCyclicalScale(['P5']).octaveDuplicating
+        False
         '''
-        modeList: list[t.Any]
-        if not isinstance(mode, (list, tuple)):
-            modeList = [mode]  # place in list
-        else:
-            modeList = list(mode)
+        self.intervalList = _toIntervals(mode)
+        span = sum(step.semitones for step in self.intervalList)
+        wholeSemitones = all(float(step.semitones).is_integer() for step in self.intervalList)
+        self.octaveDuplicating = (wholeSemitones and span in (1, 2, 3, 4, 6, 12))
+        networkIntervals = self.intervalList
+        if self.octaveDuplicating:
+            networkIntervals = _closeOnTonic(self.intervalList * int(12 // span))
         self.tonicDegree = 1
-        self._net = intervalNetwork.IntervalNetwork(modeList,
+        self._net = intervalNetwork.IntervalNetwork(networkIntervals,
                                                     octaveDuplicating=self.octaveDuplicating)
 
 
@@ -972,41 +1106,63 @@ class AbstractOctaveRepeatingScale(AbstractScale):
     that the octave will be repeated in one octave,
     only the next octave above the last interval will
     be provided.
+
+    The intervals, including the one that completes the octave,
+    are kept in `intervalList`:
+
+    >>> sc = scale.AbstractOctaveRepeatingScale(['M3', 'm3'])
+    >>> sc.intervalList
+    [<music21.interval.Interval M3>, <music21.interval.Interval m3>,
+     <music21.interval.Interval P4>]
+
+    * Changed in v11: the intervals are given as `intervalList` and stored
+      there as Interval objects.  The `mode` keyword is deprecated.
     '''
 
-    def __init__(self, mode: t.Any = None, **keywords) -> None:
+    def __init__(self,
+                 intervalList: t.Sequence[str|interval.Interval]|None = None,
+                 *,
+                 mode: t.Sequence[str|interval.Interval]|None = None,
+                 **keywords) -> None:
         super().__init__(**keywords)
         self.type = 'Abstract Octave Repeating'
+        self.intervalList: list[interval.Interval] = []
 
-        if mode is None:
-            # supply a default
-            mode = ['P8']
-        self.buildNetwork(mode=mode)
+        intervalList = _intervalListOrMode(self, intervalList, mode)
+        if intervalList is None:
+            intervalList = ['P8']
+        self.buildNetwork(intervalList)
 
-    def buildNetwork(self, mode: t.Any = None) -> None:
+    def buildNetwork(self, mode: t.Sequence[str|interval.Interval]|None = None) -> None:
         '''
-        Here, mode is the list of intervals.
-        '''
-        if not common.isListLike(mode):
-            mode = [mode]  # place in list
-        # get the interval to complete the octave
+        Builds the network from `mode`, a list of intervals, adding the
+        interval that completes the octave, and stores the intervals in
+        `intervalList`.  The argument keeps the name `mode` from
+        :meth:`AbstractScale.buildNetwork`.
 
-        intervalSum = interval.add(mode)
-        iComplement = intervalSum.complement
+        >>> sc = scale.AbstractOctaveRepeatingScale()
+        >>> sc.buildNetwork(['M2'])
+        >>> sc.intervalList
+        [<music21.interval.Interval M2>, <music21.interval.Interval m7>]
+        '''
+        intervals = _toIntervals(mode)
+        intervalSum = interval.add(intervals)
         span = intervalSum.semitones
-        if iComplement.semitones:
-            mode = [*mode, iComplement]  # a copy: mode is the caller's list
-            span += iComplement.semitones
-        elif span == 12 and intervalSum.name != 'P8':
-            octaveShortfall = interval.subtract(['P8', intervalSum])
-            mode = [*mode[:-1], interval.add([mode[-1], octaveShortfall])]
+        if span == 12 and intervalSum.name != 'P8':
+            intervals = _closeOnTonic(intervals)
+        elif span != 12:
+            iComplement = intervalSum.complement
+            if iComplement.semitones:
+                intervals.append(iComplement)
+                span += iComplement.semitones
 
         # steps wider than an octave complete a pattern spanning several
         # octaves, which does not repeat every octave
         self.octaveDuplicating = (span == 12)
 
+        self.intervalList = intervals
         self.tonicDegree = 1
-        self._net = intervalNetwork.IntervalNetwork(mode,
+        self._net = intervalNetwork.IntervalNetwork(self.intervalList,
                                                     octaveDuplicating=self.octaveDuplicating)
 
 
@@ -1767,7 +1923,10 @@ class ConcreteScale(Scale):
         if (self.usePitchDegreeCache and self.tonic
                 and not minPitch and not maxPitch and getattr(self, 'type', None)):
             tonicCacheKey = self.tonic.nameWithOctave
-            modeCacheKey = str(self._abstract.mode)
+            if isinstance(self._abstract, (AbstractCyclicalScale, AbstractOctaveRepeatingScale)):
+                modeCacheKey = str(self._abstract.intervalList)
+            else:
+                modeCacheKey = str(self._abstract.mode)
             cacheKey = (
                 self.__class__,
                 self.type,
@@ -1852,7 +2011,9 @@ class ConcreteScale(Scale):
     def getScaleDegreeFromPitch(self,
                                 pitchTarget: _PitchOrStr|note.Note,
                                 direction: Direction = Direction.ASCENDING,
-                                comparisonAttribute: str = 'name') -> int|None:
+                                comparisonAttribute: str = 'name',
+                                *,
+                                randomGenerator: Callable[[], float]|None = None) -> int|None:
         '''
         For a given pitch, return the appropriate scale degree.
         If no scale degree is available, None is returned.
@@ -1889,6 +2050,19 @@ class ConcreteScale(Scale):
         ...                              direction=scale.Direction.ASCENDING,
         ...                              comparisonAttribute='step')
         3
+
+        Where a pitch is on more than one degree, as A ascending is on
+        degrees 5 and 7 of Rag Marwa, one is chosen at random by weight,
+        using `randomGenerator` (a function returning a number from 0 to 1)
+        if given.
+
+        >>> marwa = scale.RagMarwa('c')
+        >>> marwa.getScaleDegreeFromPitch('a', randomGenerator=lambda: 0.25)
+        5
+        >>> marwa.getScaleDegreeFromPitch('a', randomGenerator=lambda: 0.75)
+        7
+
+        * Changed in v11: added `randomGenerator`.
         '''
         abstract = t.cast(AbstractScale, self._abstract)
         post = abstract.getRelativeNodeDegree(
@@ -1896,7 +2070,8 @@ class ConcreteScale(Scale):
             nodeName=abstract.tonicDegree,
             pitchTarget=t.cast('pitch.Pitch', pitchTarget),
             comparisonAttribute=comparisonAttribute,
-            direction=direction)
+            direction=direction,
+            randomGenerator=randomGenerator)
         return post
 
     def getScaleDegreeAndAccidentalFromPitch(
@@ -2121,6 +2296,8 @@ class ConcreteScale(Scale):
         direction: Direction|int = Direction.ASCENDING,
         stepSize: int = 1,
         getNeighbor: Direction|bool = True,
+        *,
+        randomGenerator: Callable[[], float]|None = None,
     ) -> pitch.Pitch|None:
         '''
         Get the next pitch above (or below if direction is Direction.DESCENDING)
@@ -2165,6 +2342,19 @@ class ConcreteScale(Scale):
         <music21.pitch.Pitch F#4>
         >>> sc.nextPitch('E-4', scale.Direction.ASCENDING, 2)
         <music21.pitch.Pitch G4>
+
+        Where the scale has a weighted random choice, `randomGenerator`
+        (a function returning a number from 0 to 1) makes it if given.
+        In Rag Marwa, A ascending goes on to B from degree 5 and to C
+        from degree 7:
+
+        >>> marwa = scale.RagMarwa('c4')
+        >>> marwa.nextPitch('a4', randomGenerator=lambda: 0.25)
+        <music21.pitch.Pitch B4>
+        >>> marwa.nextPitch('a4', randomGenerator=lambda: 0.75)
+        <music21.pitch.Pitch C5>
+
+        * Changed in v11: added `randomGenerator`.
         '''
         if pitchOrigin is None:
             return self.tonic
@@ -2203,7 +2393,8 @@ class ConcreteScale(Scale):
             pitchOrigin=pitchOrigin,
             direction=directionEnum,
             stepSize=stepSize * stepScalar,  # multiplied
-            getNeighbor=getNeighbor
+            getNeighbor=getNeighbor,
+            randomGenerator=randomGenerator
         )
         return post
 
@@ -3105,11 +3296,10 @@ class OctaveRepeatingScale(ConcreteScale):
 
     def __init__(self,
                  tonic: str|pitch.Pitch|note.Note|None = None,
-                 intervalList: list|None = None,
+                 intervalList: t.Sequence[str|interval.Interval]|None = None,
                  **keywords) -> None:
         super().__init__(tonic=tonic, **keywords)
-        mode = intervalList if intervalList else ['m2']
-        self._abstract = AbstractOctaveRepeatingScale(mode=mode)
+        self._abstract = AbstractOctaveRepeatingScale(intervalList if intervalList else ['m2'])
         self.type = 'Octave Repeating'
 
 
@@ -3127,20 +3317,37 @@ class CyclicalScale(ConcreteScale):
     >>> sc.getScaleDegreeFromPitch('b-2', direction=scale.Direction.BI)
     1
 
-    No `intervalList` defaults to a single minor second:
+    A cycle that returns to the tonic within an octave repeats every octave.
+    It fills the octave, with one degree for each pitch in it:
+
+    >>> sc = scale.CyclicalScale('c4', ['M3'])
+    >>> sc.pitches
+    [<music21.pitch.Pitch C4>, <music21.pitch.Pitch E4>,
+     <music21.pitch.Pitch G#4>, <music21.pitch.Pitch C5>]
+    >>> [str(p) for p in sc.getPitches('c3', 'c5')]
+    ['C3', 'E3', 'G#3', 'C4', 'E4', 'G#4', 'C5']
+    >>> [sc.getScaleDegreeFromPitch(p) for p in ('c4', 'e4', 'g#4')]
+    [1, 2, 3]
+
+    No `intervalList` defaults to a single minor second, which fills the
+    octave in twelve steps:
 
     >>> sc2 = scale.CyclicalScale()
-    >>> sc2.pitches
-    [<music21.pitch.Pitch C4>, <music21.pitch.Pitch D-4>]
+    >>> sc2.pitches[:3]
+    [<music21.pitch.Pitch C4>, <music21.pitch.Pitch D-4>, <music21.pitch.Pitch D4>]
+    >>> sc2.abstract.getDegreeMaxUnique()
+    12
+
+    * Changed in v11: a cycle that returns to the tonic within an octave
+      numbers its degrees across the octave.
     '''
 
     def __init__(self,
                  tonic: str|pitch.Pitch|note.Note|None = None,
-                 intervalList: list|None = None,
+                 intervalList: t.Sequence[str|interval.Interval]|None = None,
                  **keywords):
         super().__init__(tonic=tonic, **keywords)
-        mode = intervalList if intervalList else ['m2']
-        self._abstract = AbstractCyclicalScale(mode=mode)
+        self._abstract = AbstractCyclicalScale(intervalList if intervalList else ['m2'])
         self.type = 'Cyclical'
 
 
@@ -3174,7 +3381,7 @@ class ChromaticScale(ConcreteScale):
 
     def __init__(self, tonic: str|pitch.Pitch|note.Note|None = None, **keywords) -> None:
         super().__init__(tonic=tonic, **keywords)
-        self._abstract = AbstractCyclicalScale(mode=[
+        self._abstract = AbstractCyclicalScale([
             'm2', 'm2', 'm2',
             'm2', 'm2', 'm2', 'm2', 'm2', 'm2', 'm2', 'm2', 'm2'])
         net = t.cast('intervalNetwork.IntervalNetwork', self._abstract._net)
@@ -3209,7 +3416,7 @@ class WholeToneScale(ConcreteScale):
 
     def __init__(self, tonic: str|pitch.Pitch|note.Note|None = None, **keywords) -> None:
         super().__init__(tonic=tonic, **keywords)
-        self._abstract = AbstractCyclicalScale(mode=['M2', 'M2', 'M2', 'M2', 'M2', 'M2'])
+        self._abstract = AbstractCyclicalScale(['M2', 'M2', 'M2', 'M2', 'M2', 'M2'])
         self.type = 'Whole tone'
 
 
@@ -3220,11 +3427,11 @@ class SieveScale(ConcreteScale):
     sieve is realized as intervals and used to create a scale.
 
     >>> sc = scale.SieveScale('c4', '3@0')
-    >>> sc.pitches
-    [<music21.pitch.Pitch C4>, <music21.pitch.Pitch E-4>]
+    >>> [str(p) for p in sc.pitches]
+    ['C4', 'E-4', 'F#4', 'A4', 'C5']
     >>> sc = scale.SieveScale('d4', '3@0')
-    >>> sc.pitches
-    [<music21.pitch.Pitch D4>, <music21.pitch.Pitch F4>]
+    >>> [str(p) for p in sc.pitches]
+    ['D4', 'F4', 'G#4', 'B4', 'D5']
     >>> sc = scale.SieveScale('c2', '(-3@2 & 4) | (-3@1 & 4@1) | (3@2 & 4@2) | (-3 & 4@3)')
     >>> [str(p) for p in sc.pitches]
     ['C2', 'D2', 'E2', 'F2', 'G2', 'A2', 'B2', 'C3']
@@ -3255,9 +3462,8 @@ class SieveScale(ConcreteScale):
 
         # environLocal.printDebug([self._pitchSieve.sieveObject.represent(),
         #      self._pitchSieve.getIntervalSequence()])
-        # mode here is a list of intervals
         intervalSequence = self._pitchSieve.getIntervalSequence()
-        self._abstract = AbstractCyclicalScale(mode=intervalSequence)
+        self._abstract = AbstractCyclicalScale(intervalSequence)
         self.type = 'Sieve'
 
 
@@ -3328,7 +3534,7 @@ class ScalaScale(ConcreteScale):
 
         scalaData = self._scalaData
         intervalSequence = scalaData.getIntervalSequence()
-        self._abstract = AbstractCyclicalScale(mode=intervalSequence)
+        self._abstract = AbstractCyclicalScale(intervalSequence)
         net = t.cast('intervalNetwork.IntervalNetwork', self._abstract._net)
         net.pitchSimplification = 'mostCommon'
         self.type = f'Scala: {scalaData.fileName}'

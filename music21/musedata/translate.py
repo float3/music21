@@ -137,10 +137,44 @@ def _musedataRecordListToNoteOrChord(records, previousElement=None):
     return post, dynamicObjs
 
 
-def _processPending(hasVoices, pendingRecords, eLast, m, vActive):
+class _SlurCollector:
+    '''
+    Builds Slur spanners from the slur marks of MuseData records, read in order.
+    The marks ( ) [ ] { } and z x start and stop slurs 1 to 4, so up to four
+    slurs can be open at once.
+
+    AI-assisted (Claude).
+    '''
+    starts = '([{z'
+    stops = ')]}x'
+
+    def __init__(self):
+        self.openSlurs = {}
+        self.slurs = []
+
+    def add(self, record, element):
+        '''
+        Stop, then start, the slurs that `record` marks on `element`, so a
+        note can end one slur and begin the next with the same mark number.
+        '''
+        from music21 import spanner
+
+        marks = record.getSlurSymbols()
+        for char in marks:
+            if char in self.stops:
+                start = self.openSlurs.pop(self.stops.index(char), None)
+                if start is not None:
+                    self.slurs.append(spanner.Slur(start, element))
+        for char in marks:
+            if char in self.starts:
+                self.openSlurs[self.starts.index(char)] = element
+
+
+def _processPending(pendingRecords, eLast, m, vActive, slurCollector):
     e, dynamicObjs = _musedataRecordListToNoteOrChord(pendingRecords, eLast)
+    slurCollector.add(pendingRecords[0], e)
     # place dynamics at same position as element
-    if hasVoices:
+    if vActive is not None:
         vActive.coreAppend(e)
         for d in dynamicObjs:
             vActive.coreInsert(e.getOffsetBySite(vActive), d)
@@ -176,9 +210,10 @@ def musedataPartToStreamPart(museDataPart, inputM21=None):
     # environLocal.printDebug(['first measure parent', mdmObjs[0].parent])
 
     barCount = 0
-    # get each measure
-    # store last Note/Chord/Rest for tie comparisons; span measures
-    eLast = None
+    # last Note/Chord/Rest of each voice, by voice number, for tie comparisons
+    # across measures; a measure without voices continues voice 0.
+    eLastByVoice: dict[int, note.GeneralNote|None] = {}
+    slurCollector = _SlurCollector()
     for mIndex, mdm in enumerate(mdmObjs):
         # environLocal.printDebug(['processing:', mdm.src])
         if not mdm.hasNotes():
@@ -227,6 +262,8 @@ def musedataPartToStreamPart(museDataPart, inputM21=None):
         # store pairs of pitches and durations for making chords after a
         # new note has been found
         pendingRecords = []
+        voiceNumber = 0
+        eLast = eLastByVoice.get(voiceNumber)
 
         # get notes in each record
         for mdr in mdrObjs:
@@ -236,19 +273,22 @@ def musedataPartToStreamPart(museDataPart, inputM21=None):
                 # the current use of back assumes tt back assumes tt we always
                 # return to the start of the measure; this may not be the case
                 if pendingRecords:
-                    eLast = _processPending(hasVoices, pendingRecords, eLast, m, vActive)
+                    eLast = _processPending(pendingRecords, eLast, m, vActive, slurCollector)
                     pendingRecords = []
 
                 # every time we encounter a back, we need to store
                 # our existing voice and create a new one
                 m.insert(0, vActive)
                 vActive = stream.Voice()
+                eLastByVoice[voiceNumber] = eLast
+                voiceNumber += 1
+                eLast = eLastByVoice.get(voiceNumber)
 
             if mdr.isRest():
                 # environLocal.printDebug(['got mdr rest, parent:', mdr.parent])
                 # check for pending records first
                 if pendingRecords:
-                    eLast = _processPending(hasVoices, pendingRecords, eLast, m, vActive)
+                    eLast = _processPending(pendingRecords, eLast, m, vActive, slurCollector)
                     pendingRecords = []
                 # create rest after clearing pending records
                 r = note.Rest()
@@ -271,14 +311,15 @@ def musedataPartToStreamPart(museDataPart, inputM21=None):
                 # need to append immediately
                 if pendingRecords:
                     # this could be a Chord or Note
-                    eLast = _processPending(hasVoices, pendingRecords, eLast, m, vActive)
+                    eLast = _processPending(pendingRecords, eLast, m, vActive, slurCollector)
                     pendingRecords = []
                 # need to append this record for the current note
                 pendingRecords.append(mdr)
 
         # check for any remaining single notes (if last) or chords
         if pendingRecords:
-            eLast = _processPending(hasVoices, pendingRecords, eLast, m, vActive)
+            eLast = _processPending(pendingRecords, eLast, m, vActive, slurCollector)
+        eLastByVoice[voiceNumber] = eLast
 
         # may be bending elements in a voice to append to a measure
         if vActive is not None and vActive:
@@ -296,6 +337,8 @@ def musedataPartToStreamPart(museDataPart, inputM21=None):
         p.coreAppend(m)
         barCount += 1
 
+    for sl in slurCollector.slurs:
+        p.coreInsert(0, sl)
     p.coreElementsChanged()
     # for now, make all imports a c-score on import;
     tInterval = museDataPart.getTranspositionIntervalObject()
@@ -507,37 +550,166 @@ class Test(unittest.TestCase):
         '''
         testing a piece with 1 flat to make sure that sharps appear but normal B-flats do not.
         '''
-        pass
-        # s = corpus.parse('bwv1080', '16')
-        # self.assertEqual(len(s.parts[0].getKeySignatures()), 1)
-        # self.assertEqual(str(s.parts[0].getKeySignatures()[0]),
-        #        '<music21.key.KeySignature of 1 flat>')
-        #
-        # notes = s.parts[0].flatten().notesAndRests
-        # self.assertEqual(str(notes[2].accidental), '<music21.pitch.Accidental sharp>')
-        # self.assertTrue(notes[2].accidental.displayStatus)
-        #
-        # # from key signature
-        # # B-, thus no flat should appear.
-        # self.assertEqual(str(notes[16].accidental), '<music21.pitch.Accidental flat>')
-        # self.assertFalse(notes[16].accidental.displayStatus)
-        #
-        # # cautionary from within measure, the C follows a C#
-        # notes = s.parts[1].measure(13).flatten().notesAndRests
-        # self.assertEqual(str(notes[8].accidental), '<music21.pitch.Accidental natural>')
-        # self.assertTrue(notes[8].accidental.displayStatus)
+        from music21 import common
+        from music21 import converter
+        from music21 import key
 
-        # s.show()
+        fpDir = common.getSourceFilePath() / 'musedata' / 'testPrimitive' / 'test02'
+        upper = converter.parse(fpDir).parts[0]
+        self.assertEqual(str(upper[key.KeySignature].first()),
+                         '<music21.key.KeySignature of 1 flat>')
+
+        notes = upper.flatten().notes
+        self.assertEqual(notes[4].pitch.nameWithOctave, 'B-5')
+        self.assertFalse(notes[4].pitch.accidental.displayStatus)
+        self.assertEqual(notes[9].pitch.nameWithOctave, 'F#5')
+        self.assertTrue(notes[9].pitch.accidental.displayStatus)
+        self.assertEqual(notes[12].pitch.nameWithOctave, 'B5')
+        self.assertEqual(notes[12].pitch.accidental.name, 'natural')
+        self.assertTrue(notes[12].pitch.accidental.displayStatus)
+        self.assertIsNone(notes[3].pitch.accidental)
+
+    def testSyntheticScore(self):
+        '''
+        Parse the two-part synthetic encoding in test02 and check
+        durations, measures, ties, beams, chords, voices, and markings.
+
+        AI-assisted (Claude).
+        '''
+        from music21 import articulations
+        from music21 import chord
+        from music21 import common
+        from music21 import converter
+        from music21 import dynamics
+        from music21 import expressions
+        from music21 import meter
+        from music21 import note
+        from music21 import stream
+        from music21 import tempo
+
+        fpDir = common.getSourceFilePath() / 'musedata' / 'testPrimitive' / 'test02'
+        s = converter.parse(fpDir)
+        self.assertEqual(s.metadata.title, 'Test Air')
+        self.assertEqual(s.metadata.movementName, 'Second Movement')
+        self.assertEqual([p.partName for p in s.parts], ['Upper', 'Lower'])
+
+        upper, lower = s.parts
+        for p in (upper, lower):
+            measures = p.getElementsByClass(stream.Measure)
+            self.assertEqual(len(measures), 6)
+            self.assertEqual(measures[0].paddingLeft, 2.0)
+            self.assertEqual([m.number for m in measures[1:]], [1, 2, 3, 4, 5])
+            self.assertEqual(measures[-1].rightBarline.type, 'final')
+            self.assertEqual(p.duration.quarterLength, 16.0)
+
+        self.assertEqual(str(upper[meter.TimeSignature].first()),
+                         '<music21.meter.TimeSignature 3/4>')
+        self.assertEqual(upper[tempo.MetronomeMark].first().text, 'Andante')
+        self.assertIsInstance(lower[clef.Clef].first(), clef.BassClef)
+
+        notes = upper.flatten().notes
+        self.assertEqual(
+            [n.nameWithOctave for n in notes],
+            ['C5', 'F5', 'G5', 'A5', 'B-5', 'A5', 'G5', 'F5', 'E5',
+             'F#5', 'G5', 'G5', 'B5', 'A5', 'F5'])
+        self.assertEqual(
+            [n.quarterLength for n in notes],
+            [1.0, 1.5, 0.5, 1.0, 0.5, 0.5, 0.5, 0.5, 1.0,
+             1.0, 2.0, 1.0, 0.5, 0.5, 3.0])
+        self.assertEqual(notes[1].duration.dots, 1)
+        self.assertEqual(notes[10].tie.type, 'start')
+        self.assertEqual(notes[11].tie.type, 'stop')
+        self.assertIsNone(notes[9].tie)
+        self.assertEqual([n.beams.getTypes() for n in notes[4:8]],
+                         [['start'], ['continue'], ['continue'], ['stop']])
+        self.assertEqual(len(notes[0].beams), 0)
+        self.assertIsInstance(notes[4].articulations[0], articulations.Staccato)
+        self.assertIsInstance(notes[14].expressions[0], expressions.Fermata)
+        self.assertEqual(upper[dynamics.Dynamic].first().value, 'p')
+        self.assertEqual(len(upper.measure(4).getElementsByClass(note.Rest)), 1)
+
+        chords = lower.flatten().getElementsByClass(chord.Chord)
+        self.assertEqual([c.pitchNames for c in chords],
+                         [['F', 'C'], ['C', 'E', 'G'], ['F', 'F']])
+        self.assertEqual([c.quarterLength for c in chords], [3.0, 1.0, 3.0])
+        voices = lower.measure(4).voices
+        self.assertEqual(len(voices), 2)
+        self.assertEqual([n.nameWithOctave for n in voices[0].notes], ['C4', 'A3'])
+        self.assertEqual([n.nameWithOctave for n in voices[1].notes], ['C3'])
+
+    def testPickupMeasureNumber(self):
+        '''
+        Notes before the first measure record form a pickup measure numbered 0.
+        '''
+        from music21 import common
+        from music21 import converter
+        from music21 import stream
+
+        fpDir = common.getSourceFilePath() / 'musedata' / 'testPrimitive' / 'test02'
+        s = converter.parse(fpDir)
+        for p in s.parts:
+            measures = p.getElementsByClass(stream.Measure)
+            self.assertEqual([m.number for m in measures], [0, 1, 2, 3, 4, 5])
+            self.assertEqual(p.measure(0).paddingLeft, 2.0)
+            self.assertEqual(p.measure(1).paddingLeft, 0.0)
+
+    def testSlurs(self):
+        '''
+        The slur marks ( ) [ ] { } z x start and stop slurs 1 to 4,
+        which may overlap and cross barlines.
+
+        AI-assisted (Claude).
+        '''
+        from music21 import common
+        from music21 import converter
+        from music21 import musedata
+        from music21 import spanner
+
+        fpDir = common.getSourceFilePath() / 'musedata' / 'testPrimitive' / 'test02'
+        upper = converter.parse(fpDir).parts[0]
+        slurs = upper[spanner.Slur]
+        self.assertEqual(len(slurs), 1)
+        self.assertEqual(slurs[0].getFirst().nameWithOctave, 'F5')
+        self.assertEqual(slurs[0].getLast().nameWithOctave, 'A5')
+        self.assertEqual(slurs[0].getLast().measureNumber, 1)
+
+        mdw = musedata.MuseDataWork()
+        mdw.addString('\n'.join([
+            '', '', '', '', 'WK#:1         MV#:1', 'Source', 'Work', 'Movement', 'Part', '',
+            'Group memberships: score',
+            'score: part 1 of 1',
+            '$  K:0   Q:1   T:2/4   C:4',
+            'measure 1',
+            'C4     1        q     u        (',
+            'D4     1        q     u        [',
+            'measure 2',
+            'E4     1        q     u        )',
+            'F4     1        q     u        ]{',
+            'measure 3',
+            'G4     1        q     u',
+            ' B4    1        q     u',
+            'A4     1        q     u        }z',
+            'measure 4',
+            'B4     2        h     u        x',
+            'mheavy2',
+            '/END',
+        ]))
+        s = museDataWorkToStreamScore(mdw)
+        slurs = s.parts[0][spanner.Slur]
+        self.assertEqual(
+            [(sl.getFirst().nameWithOctave, sl.getLast().nameWithOctave) for sl in slurs],
+            [('C4', 'E4'), ('D4', 'F4'), ('F4', 'A4'), ('A4', 'B4')])
 
 
     def testBackBasic(self):
         from music21 import converter
         from music21 import common
+        from music21 import stream
         fpDir = common.getSourceFilePath() / 'musedata' / 'testPrimitive' / 'test01'
         s = converter.parse(fpDir)
         # note: this is a multi-staff work, but presently gets encoded
         # as multiple voices
-        measures = s.parts[0].measures(1, 5)
+        measures = s.parts[0].getElementsByClass(stream.Measure)
         self.assertEqual(len(measures[0].recurse().notesAndRests), 2)
         self.assertEqual(len(measures[1].recurse().notesAndRests), 5)
         self.assertEqual(len(measures[2].recurse().notesAndRests), 5)
@@ -547,6 +719,59 @@ class Test(unittest.TestCase):
         # s.show()
 
         # s.show()
+
+    def testTiesStayInTheirVoice(self):
+        '''
+        A tie at the end of the upper voice continues in the upper voice of
+        the next measure, not into the lower voice after a `back`.
+
+        AI-assisted (Claude).
+        '''
+        from music21 import musedata
+        from music21 import stream
+
+        mdw = musedata.MuseDataWork()
+        mdw.addString('\n'.join([
+            '', '', '',
+            '04/16/93 E. Correia',
+            'WK#:581       MV#:3c',
+            'Breitkopf & Hartel, Vol. 13',
+            'Clarinet Quintet',
+            'Trio II',
+            'Piano',
+            '1 0',
+            'Group memberships: score',
+            'score: part 1 of 1',
+            '$  K:0   Q:1   T:2/4   C:4',
+            'measure 1',
+            'C5     1        q     u',
+            'E5     1-       q     u',
+            'back   2',
+            'C4     1        q     d',
+            'G3     1-       q     d',
+            'measure 2',
+            'E5     2        h     u',
+            'back   2',
+            'G3     1        q     d',
+            'A3     1        q     d',
+            'measure 3',
+            'F5     2        h',
+            '/END',
+        ]))
+        s = museDataWorkToStreamScore(mdw)
+        measures = s.parts[0].getElementsByClass(stream.Measure)
+
+        def tieTypes(v):
+            return [n.tie.type if n.tie else None for n in v.notes]
+
+        upper1, lower1 = measures[0].voices
+        upper2, lower2 = measures[1].voices
+        self.assertEqual(tieTypes(upper1), [None, 'start'])
+        self.assertEqual(tieTypes(lower1), [None, 'start'])
+        self.assertEqual(tieTypes(upper2), ['stop'])
+        self.assertEqual(tieTypes(lower2), ['stop', None])
+        # a measure without voices follows on from the upper voice
+        self.assertEqual(tieTypes(measures[2]), [None])
 
 
     # def testMuseDataStage1A(self):

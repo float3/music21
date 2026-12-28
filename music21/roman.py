@@ -3665,6 +3665,18 @@ class RomanNumeral(harmony.Harmony):
         Sets `.useImpliedScale` and `.impliedScale` from the key or scale:
         with no key, or with an abstract scale, the numeral is spelled in
         that scale on C.
+
+        An augmented sixth with no key is spelled in C minor; this puts
+        C major back:
+
+        >>> rn = roman.RomanNumeral('Ger65')
+        >>> rn.impliedScale
+        <music21.key.Key of c minor>
+        >>> rn._setImpliedScaleFromKey()
+        >>> rn.useImpliedScale
+        True
+        >>> rn.impliedScale
+        <music21.scale.MajorScale C major>
         '''
         keyOrScale = self._scale
         if keyOrScale is None:

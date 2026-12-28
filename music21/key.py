@@ -956,7 +956,8 @@ class Key(KeySignature, scale.DiatonicScale):
         self.tonic = tonicPitch
         self.type: str = mode
 
-        # build the network for the appropriate scale
+        # build the network for the appropriate scale; the setter of
+        # `mode` builds a new one, which this key does not need yet
         if self._abstract is not None:
             self._abstract.buildNetwork(self.type)
 

@@ -591,9 +591,6 @@ class TimeSignature(TimeSignatureBase):
         6
 
         Loading destroys all preexisting internal representations
-
-        The numerator, summed if the value has several parts, can be at most
-        `defaults.maxMeterNumerator` (10,000).  A larger one raises a TimeSignatureException.
         '''
         # create parallel MeterSequence objects to provide all data
         # these all refer to the same .numerator/.denominator
@@ -960,7 +957,7 @@ class TimeSignature(TimeSignatureBase):
     def beatDuration(self) -> duration.FrozenDuration:
         '''
         Return a :class:`~music21.duration.FrozenDuration` object equal to the beat unit
-        of this Time Signature, if and only if this TimeSignature has a uniform beat unit.
+        of this Time Signature, if this TimeSignature has a uniform beat unit.
 
         >>> ts = meter.TimeSignature('3/4')
         >>> ts.beatDuration
@@ -1514,6 +1511,10 @@ class TimeSignature(TimeSignatureBase):
             # last note, before a non-beamable note (half, whole, etc.),
             # or ending the bar while overlapping a later note
             if beamNext is None or startNext >= archetype.duration.quarterLength:
+                archetypeSpanNextStart = 0.0
+            elif startNext >= archetype.duration.quarterLength:
+                # a note that ends the bar but is not the last, as when
+                # notes overlap: there is no span after it, so it stops
                 archetypeSpanNextStart = 0.0
             else:
                 archetypeSpanNextStart = archetype.offsetToSpan(startNext)[0]

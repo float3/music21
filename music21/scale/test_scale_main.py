@@ -11,12 +11,15 @@
 from __future__ import annotations
 
 from pprint import pformat
+import random
 from textwrap import dedent
 import unittest
 
 from music21 import common
 from music21 import corpus
+from music21 import exceptions21
 from music21 import instrument
+from music21 import interval
 from music21 import meter
 from music21 import note
 from music21 import pitch
@@ -282,6 +285,54 @@ class Test(unittest.TestCase):
             self.assertEqual(str(wholeTones.nextPitch('c5', Direction.DESCENDING)), 'A#4')
             self.assertEqual(wholeTones.getScaleDegreeFromPitch('c'), 1)
 
+    def testOctaveRepeatingScaleStepsPassingTheOctaveLetter(self):
+        minorThirds = scale.OctaveRepeatingScale('c4', ['m3'] * 4)
+        self.assertTrue(minorThirds.abstract.octaveDuplicating)
+        self.assertEqual(self.pitchOut(minorThirds.pitches), '[C4, E-4, G-4, A4, C5]')
+        self.assertEqual(self.pitchOut(minorThirds.getPitches('c4', 'c6')),
+                         '[C4, E-4, G-4, A4, C5, E-5, G-5, A5, C6]')
+        self.assertEqual(str(minorThirds.nextPitch('a4')), 'C5')
+        self.assertEqual(str(minorThirds.nextPitch('c5', Direction.DESCENDING)), 'A4')
+        self.assertEqual(minorThirds.getScaleDegreeFromPitch('c5'), 1)
+
+        semitones = scale.OctaveRepeatingScale('c4', ['m2'] * 12)
+        self.assertTrue(semitones.abstract.octaveDuplicating)
+        self.assertEqual(semitones.abstract.getDegreeMaxUnique(), 12)
+        self.assertEqual(str(semitones.pitches[-1]), 'C5')
+        self.assertEqual(self.pitchOut(semitones.getPitches('b4', 'd-5')), '[C-5, C5, D-5]')
+
+        mixed = scale.OctaveRepeatingScale('c4', ['m2', 'M2'] * 4)
+        self.assertTrue(mixed.abstract.octaveDuplicating)
+        self.assertEqual(str(mixed.pitches[-1]), 'C5')
+        self.assertEqual(self.pitchOut(mixed.getPitches('a4', 'd-6')),
+                         '[A4, B-4, C5, D-5, E-5, F-5, G-5, G5, A5, B-5, C6, D-6]')
+
+    def testOctaveRepeatingScaleClosesOnItsTonicSpelling(self):
+        '''
+        AI-assisted (Claude).
+        '''
+        thirds = scale.OctaveRepeatingScale('f#4', ['M3', 'M3', 'M3'])
+        self.assertEqual(self.pitchOut(thirds.pitches), '[F#4, A#4, D5, F#5]')
+        self.assertEqual(self.pitchOut(thirds.getPitches('c3', 'c5')),
+                         '[D3, F#3, A#3, D4, F#4, A#4]')
+        self.assertEqual(self.pitchOut(thirds.getPitches('c5', 'c3')),
+                         '[A#4, F#4, D4, A#3, F#3, D3]')
+        self.assertEqual(str(thirds.nextPitch('d5')), 'F#5')
+        self.assertEqual(str(thirds.nextPitch('a#4', stepSize=2)), 'F#5')
+        self.assertEqual(str(thirds.nextPitch('a#4', Direction.DESCENDING)), 'F#4')
+
+        for tonic in ('f#4', 'c#4', 'g#4', 'b-3', 'e-4', 'c-4', 'e#4'):
+            for intervalList in (['M2'] * 6, ['M3'] * 3, ['m3'] * 4, ['m2'] * 12):
+                sc = scale.OctaveRepeatingScale(tonic, intervalList)
+                tonicName = sc.tonic.name
+                names = [p.name for p in sc.getPitches('c2', 'c6')]
+                self.assertEqual(names.count(tonicName), 4, (tonic, intervalList, names))
+                descendingNames = [p.name for p in sc.getPitches('c6', 'c2')]
+                self.assertEqual(descendingNames.count(tonicName), 4, (tonic, intervalList))
+                self.assertEqual(sc.pitches[-1].name, tonicName, (tonic, intervalList))
+                beforeOctave = sc.pitches[-2]
+                self.assertEqual(sc.nextPitch(beforeOctave).name, tonicName, (tonic, intervalList))
+
     def testOctatonicModesDoNotSharePitchDegreeCache(self):
         sc1 = scale.OctatonicScale('C', mode=1)
         sc2 = scale.OctatonicScale('C', mode=2)
@@ -303,6 +354,65 @@ class Test(unittest.TestCase):
         sc.abstract = scale.AbstractOctatonicScale(mode=1)
         self.assertEqual(str(sc.pitchFromDegree(2)), 'D-4')
 
+    def testIntervalListsDoNotSharePitchDegreeCache(self):
+        '''
+        Cyclical and octave-repeating scales with different interval lists
+        keep separate entries in the pitch-degree cache.
+
+        AI-assisted (Claude).
+        '''
+        sc1 = scale.CyclicalScale('C4', ['M3', 'm3'])
+        sc2 = scale.CyclicalScale('C4', ['m3', 'M3'])
+        sc1.usePitchDegreeCache = True
+        sc2.usePitchDegreeCache = True
+
+        self.assertEqual(str(sc1.pitchFromDegree(2)), 'E4')
+        self.assertEqual(str(sc2.pitchFromDegree(2)), 'E-4')
+
+        sc3 = scale.OctaveRepeatingScale('C4', ['M2'])
+        sc4 = scale.OctaveRepeatingScale('C4', ['m2'])
+        sc3.usePitchDegreeCache = True
+        sc4.usePitchDegreeCache = True
+
+        self.assertEqual(str(sc3.pitchFromDegree(2)), 'D4')
+        self.assertEqual(str(sc4.pitchFromDegree(2)), 'D-4')
+
+    def testIntervalListStoresIntervals(self):
+        '''
+        The abstract cyclical and octave-repeating scales store their
+        intervals as Interval objects in intervalList.
+
+        AI-assisted (Claude).
+        '''
+        cyclical = scale.AbstractCyclicalScale(['M3', interval.Interval('m3')])
+        self.assertEqual([i.name for i in cyclical.intervalList], ['M3', 'm3'])
+        self.assertIsNone(cyclical.mode)
+
+        octaveRepeating = scale.AbstractOctaveRepeatingScale(['M3'])
+        self.assertEqual([i.name for i in octaveRepeating.intervalList], ['M3', 'm6'])
+
+        self.assertEqual(scale.AbstractCyclicalScale().intervalList, [])
+        self.assertEqual([i.name for i in scale.AbstractOctaveRepeatingScale().intervalList],
+                         ['P8'])
+
+    def testModeKeywordDeprecated(self):
+        '''
+        The mode keyword still works with a deprecation warning, and giving
+        both mode and intervalList raises TypeError.
+
+        AI-assisted (Claude).
+        '''
+        with self.assertWarns(exceptions21.Music21DeprecationWarning):
+            cyclical = scale.AbstractCyclicalScale(mode=['M3'])
+        self.assertEqual([i.name for i in cyclical.intervalList], ['M3'])
+
+        with self.assertWarns(exceptions21.Music21DeprecationWarning):
+            octaveRepeating = scale.AbstractOctaveRepeatingScale(mode=['M3'])
+        self.assertEqual([i.name for i in octaveRepeating.intervalList], ['M3', 'm6'])
+
+        with self.assertRaises(TypeError):
+            scale.AbstractCyclicalScale(['M3'], mode=['m3'])
+
     def testCyclicalScales(self):
         sc = scale.CyclicalScale('c4', ['m2', 'm2'])
 
@@ -312,14 +422,10 @@ class Test(unittest.TestCase):
                          '[G4, A-4, A4, B-4, C-5, C5, D-5, D5, E-5, F-5, F5, G-5, '
                          + 'G5, A-5, A5, B-5, C-6, C6, D-6, D6, E-6, F-6, F6, G-6, G6]')
 
-        # these values are different because scale degree 1 has different
-        # pitches in different registers, as this is a non-octave repeating
-        # scale
-
-        self.assertEqual(sc.abstract.getDegreeMaxUnique(), 2)
+        self.assertEqual(sc.abstract.getDegreeMaxUnique(), 12)
 
         self.assertEqual(str(sc.pitchFromDegree(1)), 'C4')
-        self.assertEqual(str(sc.pitchFromDegree(1, 'c2', 'c3')), 'B#1')
+        self.assertEqual(str(sc.pitchFromDegree(1, 'c2', 'c3')), 'C2')
 
         # scale storing parameters
         # How to get a spelling in several ways.
@@ -340,7 +446,74 @@ class Test(unittest.TestCase):
 
         # test default args
         sc2 = scale.CyclicalScale()
-        self.assertEqual(self.pitchOut(sc2.getPitches()), '[C4, D-4]')
+        self.assertEqual(self.pitchOut(sc2.getPitches()[:3]), '[C4, D-4, D4]')
+
+    def testCyclicalScaleClosingWithinAnOctave(self):
+        '''
+        A cycle whose steps divide the octave repeats every octave, with one
+        degree per pitch in the octave and the same spelling in every octave.
+
+        AI-assisted (Claude).
+        '''
+        thirds = scale.CyclicalScale('c4', ['M3'])
+        self.assertTrue(thirds.abstract.octaveDuplicating)
+        self.assertEqual(self.pitchOut(thirds.pitches), '[C4, E4, G#4, C5]')
+        self.assertEqual(self.pitchOut(thirds.getPitches('c3', 'c5')),
+                         '[C3, E3, G#3, C4, E4, G#4, C5]')
+        self.assertEqual(self.pitchOut(thirds.getPitches('c5', 'c3')),
+                         '[C5, G#4, E4, C4, G#3, E3, C3]')
+        self.assertEqual(str(thirds.nextPitch('g#4')), 'C5')
+        self.assertEqual(str(thirds.nextPitch('c4', Direction.DESCENDING)), 'G#3')
+        self.assertEqual(thirds.abstract.getDegreeMaxUnique(), 3)
+        self.assertEqual(thirds.getScaleDegreeFromPitch('c5'), 1)
+        self.assertEqual(thirds.getScaleDegreeFromPitch('e4'), 2)
+        self.assertEqual(thirds.getScaleDegreeFromPitch('g#2'), 3)
+
+        sharpThirds = scale.CyclicalScale('f#4', ['M3'])
+        self.assertEqual(self.pitchOut(sharpThirds.pitches), '[F#4, A#4, D5, F#5]')
+        self.assertEqual(self.pitchOut(sharpThirds.getPitches('f#3', 'f#5')),
+                         '[F#3, A#3, D4, F#4, A#4, D5, F#5]')
+        self.assertEqual(self.pitchOut(sharpThirds.getPitches('f#5', 'f#3')),
+                         '[F#5, D5, A#4, F#4, D4, A#3, F#3]')
+        self.assertEqual(str(sharpThirds.nextPitch('d5')), 'F#5')
+        self.assertEqual(str(sharpThirds.nextPitch('f#4', Direction.DESCENDING)), 'D4')
+        self.assertEqual(sharpThirds.getScaleDegreeFromPitch('d3'), 3)
+
+        wholeTones = scale.CyclicalScale('c4', ['M2'])
+        self.assertEqual(self.pitchOut(wholeTones.getPitches('c3', 'c5')),
+                         '[C3, D3, E3, F#3, G#3, A#3, C4, D4, E4, F#4, G#4, A#4, C5]')
+        self.assertEqual(self.pitchOut(wholeTones.getPitches('c5', 'c3')),
+                         '[C5, A#4, G#4, F#4, E4, D4, C4, A#3, G#3, F#3, E3, D3, C3]')
+        self.assertEqual(str(wholeTones.nextPitch('a#4')), 'C5')
+        self.assertEqual(str(wholeTones.nextPitch('c4', Direction.DESCENDING)), 'A#3')
+        self.assertEqual(wholeTones.abstract.getDegreeMaxUnique(), 6)
+        self.assertEqual(wholeTones.getScaleDegreeFromPitch('e4'),
+                         scale.WholeToneScale('c4').getScaleDegreeFromPitch('e4'))
+
+        sharpWholeTones = scale.CyclicalScale('f#4', ['M2'])
+        self.assertEqual(self.pitchOut(sharpWholeTones.pitches),
+                         '[F#4, G#4, A#4, B#4, D5, E5, F#5]')
+        self.assertEqual(self.pitchOut(sharpWholeTones.getPitches('f#5', 'f#3')),
+                         '[F#5, E5, D5, B#4, A#4, G#4, F#4, E4, D4, B#3, A#3, G#3, F#3]')
+        self.assertEqual(str(sharpWholeTones.nextPitch('e5')), 'F#5')
+        self.assertEqual(sharpWholeTones.getScaleDegreeFromPitch('b#2'), 4)
+
+        self.assertEqual(self.pitchOut(scale.WholeToneScale('c4').getPitches('c4', 'c5')),
+                         '[C4, D4, E4, F#4, G#4, A#4, C5]')
+
+    def testCyclicalScaleNotClosingWithinAnOctave(self):
+        fourths = scale.CyclicalScale('c4', ['P4'])
+        self.assertFalse(fourths.abstract.octaveDuplicating)
+        self.assertEqual(self.pitchOut(fourths.pitches), '[C4, F4]')
+        self.assertEqual(self.pitchOut(fourths.getPitches('c3', 'c5')), '[D3, G3, C4, F4, B-4]')
+        self.assertEqual(fourths.abstract.getDegreeMaxUnique(), 1)
+        self.assertEqual(fourths.getScaleDegreeFromPitch('b-4'), 1)
+
+        fifths = scale.CyclicalScale('c4', ['P5'])
+        self.assertFalse(fifths.abstract.octaveDuplicating)
+        self.assertEqual(self.pitchOut(fifths.getPitches('c3', 'c5')), '[F3, C4, G4]')
+        self.assertEqual(str(fifths.nextPitch('d5')), 'A5')
+        self.assertEqual(fifths.getScaleDegreeFromPitch('d5'), 1)
 
     def testHarmonicMinorDescendingRange(self):
         sc = scale.HarmonicMinorScale('c4')
@@ -390,7 +563,7 @@ class Test(unittest.TestCase):
         thirds = scale.CyclicalScale('d3', ['M3'])
         for enharmonicOfD in ('c##4', 'e--4'):
             self.assertEqual(str(thirds.nextPitch(enharmonicOfD)), 'F#4')
-            self.assertEqual(str(thirds.nextPitch(enharmonicOfD, Direction.DESCENDING)), 'B-3')
+            self.assertEqual(str(thirds.nextPitch(enharmonicOfD, Direction.DESCENDING)), 'A#3')
 
         sc = scale.MajorScale('c4')
         self.assertEqual(str(sc.nextPitch('b#3')), 'D4')
@@ -444,6 +617,26 @@ class Test(unittest.TestCase):
         net = scale.CyclicalScale('c4', ['M9']).abstract._net
         self.assertEqual(net.getNeighborNodeIds('c4', Terminus.LOW, 'b3'),
                          (Terminus.LOW, Terminus.LOW))
+
+    def testNextPitchFollowsScaleChanges(self):
+        sc = scale.MajorScale('c4')
+        self.assertEqual(str(sc.nextPitch('e4')), 'F4')
+        sc.tonic = pitch.Pitch('d4')
+        self.assertEqual(str(sc.nextPitch('e4')), 'F#4')
+        sc.transpose('M2', inPlace=True)
+        self.assertEqual(str(sc.nextPitch('f#4')), 'G#4')
+        sc.abstract = scale.AbstractDiatonicScale('minor')
+        self.assertEqual(str(sc.nextPitch('f#4')), 'G4')
+
+        net = intervalNetwork.IntervalNetwork(['M2', 'M2', 'm2', 'M2', 'M2', 'M2', 'm2'])
+        self.assertEqual(str(net.nextPitch('c4', 1, 'f4')), 'G4')
+        net.fillBiDirectedEdges(['M2', 'M2', 'M2', 'M2', 'M2', 'M2'])
+        self.assertEqual(str(net.nextPitch('c4', 1, 'f4')), 'G#4')
+
+    def testNextPitchStaysRandomOnWeightedNetworks(self):
+        sc = scale.WeightedHexatonicBlues('c4')
+        found = {str(sc.nextPitch('f4')) for unused_x in range(100)}
+        self.assertEqual(found, {'F#4', 'G4'})
 
     def testDeriveByDegree(self):
         sc1 = scale.MajorScale()
@@ -679,41 +872,90 @@ class Test(unittest.TestCase):
         self.assertEqual(str(sc.nextPitch('D-2', Direction.ASCENDING)), 'E2')
 
     def testRagMarwaB(self):
+        '''
+        Given only the pitch, A ascending is on degree 5 (going on to B) or
+        degree 7 (going on to C), and D-flat descending is on degree 2 or 7.
+        getRelativeNodeId picks one of them with a weighted random choice.
+        '''
         sc = scale.RagMarwa('c4')
+        net = sc.abstract._net
 
-        # for rag marwa, and given only the pitch "A", the scale can move to
-        # either b or c; this selection is determined by weighted random
-        # selection.
-        post = []
-        for unused_x in range(100):
-            post.append(sc.getScaleDegreeFromPitch('A1', Direction.ASCENDING))
-        self.assertGreater(post.count(5), 25)
-        self.assertGreater(post.count(7), 25)
+        def degrees(pitchTarget, direction, randomGenerator=None):
+            ids = net.getRelativeNodeIds('c4', 1, pitchTarget,
+                                         comparisonAttribute='name',
+                                         direction=direction)
+            picks = [net.getRelativeNodeId('c4', 1, pitchTarget,
+                                           comparisonAttribute='name',
+                                           direction=direction,
+                                           randomGenerator=r)
+                     for r in (lambda: 0.25, lambda: 0.75)]
+            return ([net.nodeIdToDegree(nId) for nId in ids],
+                    [net.nodeIdToDegree(nId) for nId in picks])
 
-        # for rag marwa, and given only the pitch d-, the scale can move to
-        # either b or c; this selection is determined by weighted random
-        # selection; can be 2 or 7
-        post = []
-        for unused_x in range(100):
-            post.append(sc.getScaleDegreeFromPitch('D-3', Direction.DESCENDING))
-        self.assertGreater(post.count(2), 25)
-        self.assertGreater(post.count(7), 25)
+        self.assertEqual(degrees('A1', Direction.ASCENDING), ([5, 7], [5, 7]))
+        self.assertEqual(degrees('D-3', Direction.DESCENDING), ([2, 7], [2, 7]))
+
+        self.assertIn(sc.getScaleDegreeFromPitch('A1', Direction.ASCENDING), (5, 7))
+        self.assertIn(sc.getScaleDegreeFromPitch('D-3', Direction.DESCENDING), (2, 7))
 
     def testRagMarwaC(self):
+        '''
+        Descending from D-flat, the next node is C (degree 1) from degree 2
+        and B (degree 6) from degree 7.
+        '''
         sc = scale.RagMarwa('c4')
+        net = sc.abstract._net
 
-        self.assertEqual(sc.abstract._net.realizeTermini('c1', Terminus.LOW),
+        self.assertEqual(net.realizeTermini('c1', Terminus.LOW),
                          (pitch.Pitch('C1'), pitch.Pitch('C2')))
 
-        self.assertEqual(sc.abstract._net.realizeMinMax('c1', Terminus.LOW),
+        self.assertEqual(net.realizeMinMax('c1', Terminus.LOW),
                          (pitch.Pitch('C1'), pitch.Pitch('D-2')))
 
-        # descending from d-2, we can either go to c2 or b1
-        post = []
-        for unused_x in range(100):
-            post.append(str(sc.nextPitch('D-2', Direction.DESCENDING)))
-        self.assertGreater(post.count('C2'), 25)
-        self.assertGreater(post.count('B1'), 25)
+        ids = net.getRelativeNodeIds('c4', 1, 'D-2', direction=Direction.DESCENDING)
+        self.assertEqual([net.nodeIdToDegree(nId) for nId in ids], [2, 7])
+
+        nextDegrees = []
+        for r in (lambda: 0.25, lambda: 0.75):
+            nId = net.getRelativeNodeId('c4', 1, 'D-2',
+                                        direction=Direction.DESCENDING,
+                                        randomGenerator=r)
+            unused_edges, nextNodes = net.getNext(net.nodes[nId], Direction.DESCENDING)
+            nextDegrees.append([n.degree for n in nextNodes])
+        self.assertEqual(nextDegrees, [[1], [6]])
+
+        self.assertIn(str(sc.nextPitch('D-2', Direction.DESCENDING)), ('C2', 'B1'))
+
+    def testRagMarwaNextPitchRandomGenerator(self):
+        '''
+        A walk through Rag Marwa with nextPitch is the same each time
+        for the same randomGenerator.
+
+        AI-assisted (Claude).
+        '''
+        sc = scale.RagMarwa('c4')
+
+        def walk(start, direction, seed):
+            randomGenerator = random.Random(seed).random
+            pitches = []
+            p = start
+            for unused_step in range(10):
+                p = sc.nextPitch(p, direction, randomGenerator=randomGenerator)
+                pitches.append(str(p))
+            return pitches
+
+        ascending = ['D-4', 'E4', 'F#4', 'A4', 'B4', 'A4', 'C5', 'D-5', 'E5', 'F#5']
+        self.assertEqual(walk('c4', Direction.ASCENDING, 1), ascending)
+        self.assertEqual(walk('c4', Direction.ASCENDING, 1), ascending)
+        self.assertEqual(walk('c4', Direction.ASCENDING, 2),
+                         ['D-4', 'E4', 'F#4', 'A4', 'C5', 'D-5', 'E5', 'F#5', 'A5', 'C6'])
+
+        descending = ['D-5', 'B4', 'A4', 'F#4', 'E4', 'D-4', 'B3', 'A3', 'F#3', 'E3']
+        self.assertEqual(walk('c5', Direction.DESCENDING, 2), descending)
+        self.assertEqual(walk('c5', Direction.DESCENDING, 2), descending)
+
+        self.assertEqual(sc.getScaleDegreeFromPitch('a4', randomGenerator=lambda: 0.25), 5)
+        self.assertEqual(sc.getScaleDegreeFromPitch('a4', randomGenerator=lambda: 0.75), 7)
 
     def testWeightedHexatonicBluesA(self):
         sc = scale.WeightedHexatonicBlues('c4')
@@ -771,6 +1013,26 @@ class Test(unittest.TestCase):
         #     # F# is taken as out of the scale and then found back in the Scale
         #     # in generation
         #     self.assertTrue(str(sc.nextPitch('f#3', Direction.DESCENDING)) in ['F3', 'F#3'])
+
+    def testWeightedHexatonicBluesRandomGenerator(self):
+        '''
+        From F ascending and from G descending, the next pitch is either
+        F# or the other neighbor; a fixed randomGenerator always picks the same one.
+        '''
+        sc = scale.WeightedHexatonicBlues('c4')
+        for unused_trial in range(5):
+            self.assertEqual(
+                str(sc.nextPitch('f4', Direction.ASCENDING, randomGenerator=lambda: 0.25)),
+                'G4')
+            self.assertEqual(
+                str(sc.nextPitch('f4', Direction.ASCENDING, randomGenerator=lambda: 0.75)),
+                'F#4')
+            self.assertEqual(
+                str(sc.nextPitch('g4', Direction.DESCENDING, randomGenerator=lambda: 0.25)),
+                'F4')
+            self.assertEqual(
+                str(sc.nextPitch('g4', Direction.DESCENDING, randomGenerator=lambda: 0.75)),
+                'F#4')
 
     def testNextA(self):
         sc = scale.MajorScale('c4')
@@ -1038,7 +1300,7 @@ class Test(unittest.TestCase):
         sc = scale.SieveScale('d4', '1@0', eld=2)
         # noinspection PyTypeChecker
         self.assertEqual(self.pitchOut(sc.getPitches('c2', 'c4')),
-                         '[C2, D2, F-2, G-2, A-2, B-2, C3, D3, F-3, G-3, A-3, B-3, C4]')
+                         '[C2, D2, E2, F#2, G#2, B-2, C3, D3, E3, F#3, G#3, B-3, C4]')
 
         sc = scale.SieveScale('d4', '1@0', eld=0.5)
         # noinspection PyTypeChecker
