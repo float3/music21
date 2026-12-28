@@ -940,7 +940,7 @@ class StreamThawer(StreamFreezeThawBase):
             raise FreezeThawException(f'bad StreamFreezer format: {fmt!r}')
 
 
-    def openStr(self, fileData: bytes, pickleFormat=None):
+    def openStr(self, fileData: bytes | str, pickleFormat=None):
         '''
         Take bytes representing a Frozen(pickled/jsonpickled)
         Stream and convert it to a normal Stream.
@@ -957,9 +957,14 @@ class StreamThawer(StreamFreezeThawBase):
             fmt = self.parseOpenFmt(fileData)
 
         if fmt == 'pickle':
+            if isinstance(fileData, str):
+                raise FreezeThawException('pickled data must be bytes')
             storage = pickle.loads(fileData)
         elif fmt == 'jsonpickle':
             import jsonpickle
+            # jsonpickle 5 takes str only
+            if isinstance(fileData, bytes):
+                fileData = fileData.decode('utf-8')
             storage = jsonpickle.decode(fileData)
         else:  # pragma: no cover
             raise FreezeThawException(f'bad StreamFreezer format: {fmt}')
