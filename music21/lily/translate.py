@@ -20,7 +20,6 @@ import os
 import pathlib
 import re
 import subprocess
-import sys
 import typing as t
 import unittest
 
@@ -637,12 +636,12 @@ class LilypondConverter:
                 cis'' 8 [
                 \set stemLeftBeamCount = #1
                 \once \override Stem.direction = #DOWN
-                b... 8 ]
+                b' 8 ]
                 \bar "|"  %{ end measure 0 %}
                 \once \override Stem.direction = #UP
                 a' 4
                 \once \override Stem.direction = #DOWN
-                b... 4
+                b' 4
                 \once \override Stem.direction = #DOWN
                 cis'' 4  \fermata
                 \once \override Stem.direction = #DOWN
@@ -1958,10 +1957,10 @@ class LilypondConverter:
                }
         <BLANKLINE>
           {\startStaff \clef "treble"
-            b... 4
-            b... 4
-            b... 4
-            b... 4
+            b' 4
+            b' 4
+            b' 4
+            b' 4
             | %{ end measure 1 %}
              \stopStaff}
         <BLANKLINE>
@@ -2129,10 +2128,10 @@ class LilypondConverter:
         >>> replacedElements = v.replacedElements()
         >>> lpPrefixCompositeMusicVariant = lpc.lyPrefixCompositeMusicFromVariant(v,
         ...                                                            replacedElements)
-        >>> print(lpPrefixCompositeMusicVariant)  # ellipses are for non-byte fix-ups
+        >>> print(lpPrefixCompositeMusicVariant)
         \new Staff  = londonpx { {\startStaff \clef "treble"
             a' 4.
-            b...
+            b' 8
             c' 4
             d' 4
             | %{ end measure 1 %}
@@ -2533,13 +2532,11 @@ class LilypondConverter:
         if not lF.exists():  # pragma: no cover
             raise RuntimeError('Something went wrong with PDF Creation')
 
-        if os.name == 'nt':
-            command = f'start /wait {str(lF)} && del /f {str(lF)}'
-        elif sys.platform == 'darwin':
-            command = f'open {str(lF)}'
-        else:
-            command = ''
-        os.system(command)
+        platform: str = common.getPlatform()
+        if platform == 'win':
+            os.startfile(lF)  # type: ignore[attr-defined]  # pylint: disable=no-member
+        elif platform == 'darwin':
+            subprocess.run(['open', str(lF)], check=False)
 
     def createPNG(self, fileName: str|pathlib.Path|None = None) -> pathlib.Path:
         r'''
@@ -2720,11 +2717,38 @@ class Test(unittest.TestCase):
             fp = pathlib.Path(tempDir, 'x;touch y;#.ly')
             with (mock.patch.object(lpc, 'findLilyExec', return_value='lilypond'),
                   mock.patch('os.system') as mockSystem,
-                  mock.patch('subprocess.run') as mockRun):
+                  mock.patch('subprocess.run') as mockSubprocessRun):
                 with self.assertRaises(LilyTranslateException):  # no output was made
                     lpc.runThroughLily(format='pdf', backend='ps', fileName=fp)
             mockSystem.assert_not_called()
-            self.assertIn(str(fp), mockRun.call_args.args[0])
+            self.assertIn(str(fp), mockSubprocessRun.call_args.args[0])
+
+    def testShowPDFWithoutShell(self):
+        import tempfile
+        from unittest import mock
+
+        lpc = LilypondConverter()
+        with tempfile.TemporaryDirectory() as tempDir:
+            fp = pathlib.Path(tempDir, 'a&b.pdf')
+            fp.write_bytes(b'')
+            with (mock.patch.object(lpc, 'createPDF', return_value=fp),
+                  mock.patch.object(common, 'getPlatform', return_value='win'),
+                  mock.patch('os.startfile', create=True) as mockStartfile,
+                  mock.patch('os.system') as mockSystem,
+                  mock.patch('subprocess.run') as mockSubprocessRun):
+                lpc.showPDF()
+            mockStartfile.assert_called_once_with(fp)
+            mockSystem.assert_not_called()
+            mockSubprocessRun.assert_not_called()
+
+            with (mock.patch.object(lpc, 'createPDF', return_value=fp),
+                  mock.patch.object(common, 'getPlatform', return_value='darwin'),
+                  mock.patch('os.system') as mockSystem,
+                  mock.patch('subprocess.run') as mockSubprocessRun):
+                lpc.showPDF()
+            mockSystem.assert_not_called()
+            self.assertEqual(mockSubprocessRun.call_args.args[0], ['open', str(fp)])
+            self.assertFalse(mockSubprocessRun.call_args.kwargs.get('shell', False))
 
 class TestExternal(unittest.TestCase):
     show = True

@@ -915,7 +915,6 @@ class Key(KeySignature, scale.DiatonicScale):
     * Changed in v8: keys now compare equal regardless of the octave of their tonics.
     '''
     _sharps = 0
-    _mode: str|None = None
     tonic: pitch.Pitch
 
     def __init__(self,
@@ -956,7 +955,6 @@ class Key(KeySignature, scale.DiatonicScale):
 
         self.tonic = tonicPitch
         self.type: str = mode
-        self._mode = mode
 
         # build the network for the appropriate scale; the setter of
         # `mode` builds a new one, which this key does not need yet
@@ -977,46 +975,62 @@ class Key(KeySignature, scale.DiatonicScale):
     @property
     def mode(self) -> str:
         '''
-        The mode of the key, such as 'major', 'minor' or 'dorian'.
-        Setting it rebuilds the scale, so the pitches follow; the
-        number of sharps is the key signature's and does not change.
+        Get or set the mode of the key, such as 'major', 'minor' or 'dorian'.
 
         >>> k = key.Key('G')
-        >>> k.mode = 'Minor'
+        >>> k.mode
+        'major'
+        >>> [p.name for p in k.pitches]
+        ['G', 'A', 'B', 'C', 'D', 'E', 'F#', 'G']
+
+        Setting a new mode changes the pitches and the number of sharps:
+
+        >>> k.mode = 'minor'
         >>> k
         <music21.key.Key of g minor>
-        >>> k.type
-        'minor'
         >>> [p.name for p in k.pitches]
         ['G', 'A', 'B-', 'C', 'D', 'E-', 'F', 'G']
         >>> k.sharps
-        1
+        -2
 
-        * Changed in v11: setting the mode rebuilds the scale.
+        For a signature that does not match the mode, such as G dorian
+        written with two flats, set `.sharps` after the mode:
+
+        >>> k.mode = 'dorian'
+        >>> k.sharps
+        -1
+        >>> k.sharps = -2
+        >>> k
+        <music21.key.Key of G dorian>
+
+        Modes without an established signature, such as 'hypodorian',
+        leave the number of sharps alone.
+
+        The mode is stored as the scale's `.type`, so reading either gives the
+        same value.  Set `.mode` and not `.type`, which does not rebuild the scale.
+
+        >>> k.type
+        'dorian'
+
+        * Changed in v11: setting the mode changes the pitches and sharps.
         '''
-        return t.cast(str, self._mode)
+        return self.type
 
     @mode.setter
     def mode(self, value: str) -> None:
         value = value.lower()
-        # Build a new network rather than rebuild the one held: a shallow
-        # copy of this key, as roman's key cache hands out, shares it.
-        # Built first, so an unknown mode leaves the key as it was.  A
-        # scale set on `.abstract` that is not diatonic is kept.
+        if value == self.type:
+            return  # keep any .sharps set by hand
+        # Shallow copies, such as those from roman's key cache, share the
+        # abstract scale, so change a copy of it.
         abstract = self._abstract
         if isinstance(abstract, scale.AbstractDiatonicScale):
             abstract = copy.copy(abstract)
             abstract.buildNetwork(value)
             self._abstract = abstract
-        self._mode = value
         self.type = value
-
-    def __setstate__(self, state: dict[str, t.Any]):
-        # a key pickled before `mode` was a property, as in a corpus
-        # cache, holds it as `mode`, which the property would hide
-        if 'mode' in state:
-            state['_mode'] = state.pop('mode')
-        super().__setstate__(state)
+        if value in modeSharpsAlter:
+            self.sharps = pitchToSharps(self.tonic, value)
 
     def __str__(self):
         # string representation needs to be complete, as is used
@@ -1457,37 +1471,66 @@ class Test(unittest.TestCase):
         self.assertTrue(ks.isNonTraditional)
 
     def testSetModeRebuildsScale(self):
+        '''
+        Setting the mode changes the type, pitches, and sharps, and
+        leaves a key that shares the abstract scale alone.
+
+        AI-assisted (Claude).
+        '''
         k = Key('G')
         k.mode = 'minor'
         self.assertEqual(str(k), 'g minor')
         self.assertEqual(k.type, 'minor')
         self.assertEqual([p.name for p in k.pitches],
                          ['G', 'A', 'B-', 'C', 'D', 'E-', 'F', 'G'])
-        # the signature is the key signature's own, as when the tonic is set
-        self.assertEqual(k.sharps, 1)
+        self.assertEqual(k.sharps, -2)
+        self.assertEqual(k, Key('g'))
 
         k.mode = 'Dorian'
         self.assertEqual(k.mode, 'dorian')
+        self.assertEqual(k.sharps, -1)
         self.assertEqual([p.name for p in k.pitches],
                          ['G', 'A', 'B-', 'C', 'D', 'E', 'F', 'G'])
 
-        # a shallow copy, as roman's key cache hands out, leaves its
-        # original as it was
         original = Key('D')
+        self.assertEqual([p.name for p in original.alteredPitches], ['F#', 'C#'])
         shallow = copy.copy(original)
         shallow.mode = 'minor'
+        self.assertEqual([p.name for p in shallow.alteredPitches], ['B-'])
+        self.assertEqual([p.name for p in original.alteredPitches], ['F#', 'C#'])
         self.assertEqual([p.name for p in original.pitches],
                          ['D', 'E', 'F#', 'G', 'A', 'B', 'C#', 'D'])
 
-    def testKeyPickledWithModeAttributeLoads(self):
-        # a key pickled before `mode` was a property, as in a corpus
-        # cache, holds `mode` in its state
-        state = Key('e').__getstate__()
-        state['mode'] = state.pop('_mode')
-        k = Key.__new__(Key)
-        k.__setstate__(state)
-        self.assertEqual(k.mode, 'minor')
-        self.assertEqual(str(k), 'e minor')
+    def testSetSameModeKeepsSharps(self):
+        '''
+        Setting a key to the mode it already has keeps a signature set by hand.
+
+        AI-assisted (Claude).
+        '''
+        k = Key('d')
+        k.sharps = 0
+        k.mode = 'Minor'
+        self.assertEqual(k.sharps, 0)
+
+    def testSetHypoModeKeepsSharps(self):
+        '''
+        Modes without an established signature leave the sharps alone.
+
+        AI-assisted (Claude).
+        '''
+        k = Key('D', 'dorian')
+        k.mode = 'hypodorian'
+        self.assertEqual(k.sharps, 0)
+        self.assertEqual([p.name for p in k.pitches],
+                         ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'A'])
+
+    def testDeriveByDegreeSharps(self):
+        '''
+        AI-assisted (Claude).
+        '''
+        gMinor = Key('c').deriveByDegree(3, 'B-')
+        self.assertEqual(gMinor.sharps, -2)
+        self.assertEqual(gMinor, Key('g'))
 
 
 # ------------------------------------------------------------------------------

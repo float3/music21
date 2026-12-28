@@ -456,8 +456,6 @@ def correctSuffixForChordQuality(chordObj, inversionString):
 
 def _postFigureFromChordAndKey(chordObj: chord.Chord, keyObj: key.Key) -> str:
     '''
-    (Note: this will become a private function by v10.)
-
     Returns the post-RN figure for a given chord in a given key.
 
     If keyObj is none, it uses the root as a major key:
@@ -3657,9 +3655,7 @@ class RomanNumeral(harmony.Harmony):
             self.bracketedAlterations = []
             self.secondaryRomanNumeral = None
             self.secondaryRomanNumeralKey = None
-            # an augmented sixth in major replaces the implied scale with minor
             self._setImpliedScaleFromKey()
-            # the root is found again from the new pitches
             self._overrides.pop('root', None)
             self._parseFigure()
             self._updatePitches()
@@ -4985,7 +4981,17 @@ class Test(unittest.TestCase):
                 with self.assertRaises(RomanNumeralException):
                     RomanNumeral(fig, 'C')
 
+    def testAddedStepsLongDigitRunFailsFast(self):
+        # CodeQL py/redos: (\d+)+ backtracked exponentially on a long unclosed digit run.
+        rn = RomanNumeral()
+        figure = '7[add' + '0' * 40 + 'x]'
+        self.assertEqual(rn._parseAddedSteps(figure), figure)
+        self.assertEqual(rn.addedSteps, [])
+
     def testSetFigureReparsesSecondaryAndAugmentedSixth(self):
+        '''
+        AI-assisted (Claude).
+        '''
         def pitchNames(rn: RomanNumeral) -> list[str]:
             return [p.nameWithOctave for p in rn.pitches]
 
@@ -5009,13 +5015,6 @@ class Test(unittest.TestCase):
                                      fresh.secondaryRomanNumeralKey)
                     self.assertEqual(rn.useImpliedScale, fresh.useImpliedScale)
                     self.assertEqual(rn.impliedScale, fresh.impliedScale)
-
-    def testAddedStepsLongDigitRunFailsFast(self):
-        # CodeQL py/redos: (\d+)+ backtracked exponentially on a long unclosed digit run.
-        rn = RomanNumeral()
-        figure = '7[add' + '0' * 40 + 'x]'
-        self.assertEqual(rn._parseAddedSteps(figure), figure)
-        self.assertEqual(rn.addedSteps, [])
 
 
 class TestExternal(unittest.TestCase):

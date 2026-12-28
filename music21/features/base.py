@@ -1926,7 +1926,7 @@ class Test(unittest.TestCase):
     #     from music21.features import outputFormats
     #     from music21 import features
     #
-    #     # Need explicit import for pickling within the testSingleCoreAll context
+    #     # Need explicit import for pickling within the singleCoreAll context
     #     from music21.features.base import _pickleFunctionNumPitches
     #     import textwrap
     #

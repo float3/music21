@@ -1508,7 +1508,9 @@ class TimeSignature(TimeSignatureBase):
             # environLocal.printDebug(['at level, got archetype span', depth,
             #                         archetypeSpan])
 
-            if beamNext is None:  # last note or before a non-beamable note (half, whole, etc.)
+            # last note, before a non-beamable note (half, whole, etc.),
+            # or ending the bar while overlapping a later note
+            if beamNext is None or startNext >= archetype.duration.quarterLength:
                 archetypeSpanNextStart = 0.0
             elif startNext >= archetype.duration.quarterLength:
                 # a note that ends the bar but is not the last, as when
@@ -1712,15 +1714,15 @@ class TimeSignature(TimeSignatureBase):
         4
         >>> a.setAccentWeight([0.8, 0.2])
         >>> a.getAccentWeight(0.0)
-        0.8...
+        0.8
         >>> a.getAccentWeight(0.5)
-        0.8...
+        0.8
         >>> a.getAccentWeight(1.0)
-        0.2...
+        0.2
         >>> a.getAccentWeight(2.5)
-        0.8...
+        0.8
         >>> a.getAccentWeight(3.5)
-        0.2...
+        0.2
         '''
         weightList: Sequence[float]
         if not isinstance(weights, Sequence):
